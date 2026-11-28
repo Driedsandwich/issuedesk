@@ -4,7 +4,7 @@ An inbox that knows who owes a reply. It triages real GitHub issues, routes each
 
 Built for the StudentChakra hackathon "Agents that act. Systems that answer." (Track 04, Community and operations, "Messages nobody answers").
 
-Status: stage 1 built (28 Nov 2026). Read `docs/SPEC.md` for the idea, `docs/TEST_RESULTS.md` for what was tested, `docs/DECISION_MAP.md` and `docs/ACCOUNTABILITY.md` for how it decides and who is responsible, `docs/BUILD_TRAIL.md` for decisions and dead ends. Not yet run against real GitHub (see ACCOUNTABILITY.md, "Known limits").
+Status: stage 1 built (28 Nov 2026). Read `docs/SPEC.md` for the idea, `docs/TEST_RESULTS.md` for what was tested, `docs/DECISION_MAP.md` and `docs/ACCOUNTABILITY.md` for how it decides and who is responsible, `docs/BUILD_TRAIL.md` for decisions and dead ends. First run on real GitHub on 28 Nov 2026 (four issues opened at once): it found a race on the ledger branch, a wrong area, and a missing info flag; the faults and fixes are in `docs/FIELD_FAULTS_20261128.md`.
 
 ## What it does with an issue
 
