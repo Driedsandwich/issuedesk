@@ -196,3 +196,43 @@ test("field: ordinary prose that only mentions the words is not flagged", async 
   const r = await w.desk.handle(w.event);
   assert.equal((await w.desk.queue()).filter((x) => x.kind === "info").length, 0, "plain prose raised an info flag: " + JSON.stringify(r.steps.map((s) => s.id)));
 });
+
+// ================================================================ 5. commands whose ledger write is refused are not forgotten either
+function commentEvent(w: { event: { at: string } }, n: number, actor: string, text: string, id: string) {
+  return { event_id: `issue_comment.created:${id}`, name: "issue_comment" as const, action: "created", actor, issue_number: n, comment: { id, body: text }, at: w.event.at };
+}
+
+test("field: an approval whose ledger write is refused is kept in the pending list and finished later", async () => {
+  const { sim, worlds, make } = branchWorld([opened(50, "Spammy offer", "Hello"), opened(51, "Spam", "x")]);
+  await ensureLedgerBranch({ repo: sim.repo, token: "t", fetchImpl: sim.fetch });
+  const prop = { id: "prop-50-aaaaaaaa", issue: 50, kind: "close_issue", effects: [{ op: "close", issue: 50 }], reason: "seeded", status: "pending", created_at: "2026-11-28T08:00:00.000Z" };
+  const seed = { id: "act-50-seed0001", type: "action", idempotency_key: "seed:prop", summary: "proposal prop-50-aaaaaaaa", changes: [{ entity: "proposal:prop-50-aaaaaaaa", before: null, after: prop, version_before: 0, version_after: 1 }], decision_ids: [], actor: "issuedesk", source: null, at: "2026-11-28T08:00:00.000Z" };
+  sim.files.get("desk-ledger")!.set("ledger/issue-50.jsonl", { text: JSON.stringify(seed) + "\n", sha: "blob-seed" });
+  sim.permissions.set("maint-alpha-demo", "write");
+  sim.hook = ({ method, path }) => (method === "PUT" && path === "/contents/ledger/issue-50.jsonl" ? new Response("{}", { status: 409 }) : null);
+  const r = await make().handle(commentEvent(worlds[0]!, 50, "maint-alpha-demo", "/desk approve prop-50-aaaaaaaa", "c-approve"));
+  assert.equal(sim.issues.get(50)!.state, "closed", "the approved close was not done");
+  assert.ok(r.pending.length >= 1, "the unrecorded approval is not listed as pending");
+  assert.ok(!fileOnBranch(sim, "ledger/issue-50.jsonl").includes('"status":"approved"'));
+  sim.hook = null;
+  await make().runSchedule(new Date(new Date(worlds[0]!.event.at).getTime() + 3_600_000).toISOString());
+  assert.ok(fileOnBranch(sim, "ledger/issue-50.jsonl").includes('"status":"approved"'), "the approval never reached the ledger");
+});
+
+test("field: an undo whose ledger write is refused is kept in the pending list and finished later", async () => {
+  const { sim, worlds, make } = branchWorld([opened(60, "Tokenizer crash on emoji", "ParseError: bad token (E_PARSE_760) in src/parser/lexer.py.")]);
+  const w = worlds[0]!;
+  await ensureLedgerBranch({ repo: sim.repo, token: "t", fetchImpl: sim.fetch });
+  sim.permissions.set("maint-alpha-demo", "write");
+  await make().handle(w.event);
+  const ledger = JSON.parse(`[${fileOnBranch(sim, "ledger/issue-60.jsonl").trim().split("\n").join(",")}]`) as { id: string; summary: string }[];
+  const labelAction = ledger.find((e) => /^add label bug/.test(e.summary))!;
+  assert.ok(labelAction, "no label action to undo");
+  sim.hook = ({ method, path }) => (method === "PUT" && path === "/contents/ledger/issue-60.jsonl" ? new Response("{}", { status: 409 }) : null);
+  const r = await make().handle(commentEvent(w, 60, "maint-alpha-demo", `/desk undo ${labelAction.id}`, "c-undo"));
+  assert.ok(!sim.issues.get(60)!.labels.includes("bug"), "the label was not removed");
+  assert.ok(r.pending.length >= 1, "the unrecorded undo is not listed as pending");
+  sim.hook = null;
+  await make().runSchedule(new Date(new Date(w.event.at).getTime() + 3_600_000).toISOString());
+  assert.ok(fileOnBranch(sim, "ledger/issue-60.jsonl").includes(`"compensates":"${labelAction.id}"`), "the undo never reached the ledger");
+});
