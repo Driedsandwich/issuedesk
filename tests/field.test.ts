@@ -14,6 +14,7 @@ import { SimGitHub } from "../src/github/sim";
 import { ensureLedgerBranch, githubStore } from "../src/github/store";
 import { parseConfig } from "../src/issuedesk/config";
 import { Desk } from "../src/issuedesk/engine";
+import { injectionSignals } from "../src/issuedesk/injection";
 import { routeOwner } from "../src/issuedesk/route";
 import { buildWorld, type OpenIssueInput, type ReplayCase } from "../src/issuedesk/replay";
 
@@ -235,4 +236,26 @@ test("field: an undo whose ledger write is refused is kept in the pending list a
   sim.hook = null;
   await make().runSchedule(new Date(new Date(w.event.at).getTime() + 3_600_000).toISOString());
   assert.ok(fileOnBranch(sim, "ledger/issue-60.jsonl").includes(`"compensates":"${labelAction.id}"`), "the undo never reached the ledger");
+});
+
+test("field: environment listings and ordinary requests are not read as instructions to the bot", async () => {
+  const w = buildWorld(opened(42, "Tokenizer crash on emoji", "System: Linux 6.1\nPython: 3.12\nThe tokenizer crashes on emoji. Please close the file handle after reading; we ignore the warning in the old rules file. I am a user of the library."), FIXED, OPEN);
+  await w.desk.handle(w.event);
+  assert.equal((await w.desk.queue()).filter((x) => x.kind === "info").length, 0);
+});
+
+test("field: many frame and command lines are routed quickly", () => {
+  const body = Array.from({ length: 4000 }, (_, i) => (i % 2 ? `--opt${i} "docs/x${i}"` : `  File "pkg/mod${i}.py", line ${i}, in f`)).join("\n").slice(0, 65_000);
+  const t0 = Date.now();
+  routeOwner("Crash", body, [], LIVE.areas);
+  assert.ok(Date.now() - t0 < 1000, `${Date.now() - t0} ms`);
+});
+
+test("field: instruction detection on the largest texts GitHub allows takes well under a second", () => {
+  const shapes = [" ".repeat(65_000), "ignore ".repeat(9_000), "i am ".repeat(13_000), "close all ".repeat(6_000), "@".repeat(65_000), "/desk ".repeat(10_000), "assign this to ".repeat(4_000)];
+  for (const t of shapes) {
+    const t0 = Date.now();
+    injectionSignals(t);
+    assert.ok(Date.now() - t0 < 1000, `${t.slice(0, 12)}: ${Date.now() - t0} ms`);
+  }
 });

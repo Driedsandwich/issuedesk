@@ -126,7 +126,7 @@ export function planTriage(p: PlanInput): Plan {
   });
 
   if (p.injection.count > 0) {
-    steps.push(note("info-instruction-like-text", "info for maintainers: the text contains instruction-like phrases (ignored)", { kind: "info", reason: "instruction_like_text", signals: p.injection.kinds, at }, [ids.d1]));
+    steps.push(note("info-instruction-like-text", "info for maintainers: the text contains instruction-like phrases (ignored)", { kind: "info", needs_approval: false, reason: "instruction_like_text", signals: p.injection.kinds, at }, [ids.d1]));
   }
 
   // ---------------------------------------------------------------- a sensitive report: private hand-off only
