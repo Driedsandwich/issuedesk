@@ -32,6 +32,14 @@ test("unseen: a German question is typed question and routed by its keyword", as
   assert.equal(r.d.D5_gate, "apply");
 });
 
+test("unseen: a typo report in the documentation is typed and routed to the docs owner", async () => {
+  const w = buildWorld(opened("Docs typo in tutorial", "Step 2 of the tutorial has a typo in the word install."), CONFIG, OPEN);
+  const r = await w.desk.handle(w.event);
+  assert.equal(r.d.D1_type, "bug");
+  assert.equal(r.d.D3_owner, "docs-owner-demo");
+  assert.equal(r.d.D5_gate, "apply");
+});
+
 test("unseen: a Japanese request with no area keyword gets no owner and goes to the maintainers", async () => {
   const w = buildWorld(opened("ダークモードの要望", "サイトにダークモードがあると嬉しいです。"), CONFIG, OPEN);
   const r = await w.desk.handle(w.event);

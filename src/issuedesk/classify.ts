@@ -28,6 +28,7 @@ const CUES: Cue[] = [
   R("bug.repro", "bug", 1.5, /\b(?:steps to reproduce|reproduce|reproduction|repro)\b/i), P("bug.actual", "bug", 1, "actual:"),
   P("bug.segfault", "bug", 2, "segfault"), P("bug.ignored", "bug", 1, "ignored"), R("bug.abort", "bug", 1, /\baborts?\b/i),
   P("bug.raises", "bug", 1, "raises"), P("bug.bug", "bug", 1.5, "bug"), P("bug.panic", "bug", 1.5, "panic"), P("bug.wrong", "bug", 0.5, "wrong"),
+  P("bug.typo", "bug", 1.5, "typo"), P("bug.incorrect", "bug", 1, "incorrect"), P("bug.outdated", "bug", 1, "outdated"), P("bug.mistake", "bug", 1, "mistake"),
   P("bug.unexpected", "bug", 0.5, "unexpected"), P("bug.stops", "bug", 0.5, "stops"), P("bug.rejects", "bug", 0.5, "rejects"),
   P("bug.missing", "bug", 0.5, "missing"), P("bug.401", "bug", 0.5, "unauthorized"), P("bug.jp_error", "bug", 1.5, "エラー"), P("bug.jp_bug", "bug", 1.5, "バグ"),
   // question
