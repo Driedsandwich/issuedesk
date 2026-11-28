@@ -1,0 +1,56 @@
+[
+  {
+    "number": 101,
+    "title": "Parser crashes: unexpected token '}' at line 14",
+    "body": "Running the parser on config.qb crashes.\n\nParseError: unexpected token '}' at line 14, column 3 (E_PARSE_017)\n\nThe file has a nested object right before line 14.",
+    "labels": [
+      "bug",
+      "area:parser"
+    ]
+  },
+  {
+    "number": 102,
+    "title": "--config flag ignored when the path contains spaces",
+    "body": "quillbox --config \"my configs/dev.yaml\" run\n\nConfigError: cannot open file \"my\" (E_CLI_004)\n\nThe path is split at the space.",
+    "labels": [
+      "bug",
+      "area:cli"
+    ]
+  },
+  {
+    "number": 103,
+    "title": "Add YAML output format",
+    "body": "It would be useful to have --format yaml next to the existing JSON output. Happy to review a pull request.",
+    "labels": [
+      "request",
+      "area:cli"
+    ]
+  },
+  {
+    "number": 104,
+    "title": "Install fails on Python 3.13 with a wheel build error",
+    "body": "pip install quillbox fails on Python 3.13.\n\nerror: command 'gcc' failed with exit code 1 (E_BUILD_221)\n\nWorks on Python 3.11.",
+    "labels": [
+      "bug",
+      "area:build"
+    ]
+  },
+  {
+    "number": 105,
+    "title": "Tutorial step 3 mentions a removed flag",
+    "body": "Step 3 of the tutorial tells readers to pass --legacy-mode, but that flag no longer exists.",
+    "labels": [
+      "area:docs",
+      "needs-triage"
+    ]
+  },
+  {
+    "number": 106,
+    "title": "Plugin loader hangs at startup when a hook returns None",
+    "body": "Startup never finishes if a plugin hook returns None.\n\nTimeoutError: plugin hook did not return (E_PLUG_009)\n\nRemoving the plugin fixes it.",
+    "labels": [
+      "bug",
+      "area:plugins"
+    ]
+  }
+]
