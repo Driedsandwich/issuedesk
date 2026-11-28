@@ -87,6 +87,8 @@ interface Ctx {
   delayed: PendingItem[];
   delayedDecisions: Decision[] | null;
   doneDraft: ActionDraft | null;
+  /** A record of another issue could not be stored anywhere (a note can only carry records of its own issue). */
+  foreignLost?: boolean;
 }
 
 export interface ParsedCommand {
@@ -244,6 +246,11 @@ export class Desk {
    */
   private async settleLedger(ctx: Ctx): Promise<void> {
     const { result, n, ev } = ctx;
+    if (ctx.foreignLost) {
+      result.ledger = "lost";
+      result.notes.push("the record of an action on another issue could not be stored anywhere; the run is reported as failed");
+      return;
+    }
     if (ctx.delayed.length === 0 && ctx.delayedDecisions === null) {
       result.ledger = result.pending.length > 0 ? "pending" : "recorded";
       return;
@@ -298,9 +305,18 @@ export class Desk {
       await this.store.savePending(ctx.n, items);
     } catch {
       // the ledger branch would not take the pending list either: the item travels in a note on the issue (see settleLedger)
-      if (!ctx.delayed.some((i) => i.id === item.id)) ctx.delayed.push(item);
+      if (item.issue !== ctx.n) ctx.foreignLost = true; // a note on this issue cannot carry another issue's record
+      else if (!ctx.delayed.some((i) => i.id === item.id)) ctx.delayed.push(item);
     }
     ctx.result.pending.push(item.id);
+  }
+
+  /** An event the ledger could not confirm (an approval or an undo): its GitHub effects are done, so only the record is kept, in the pending list of the issue it belongs to. */
+  private async keepPending(ctx: Ctx, issue: number, ev: ActionEvent): Promise<void> {
+    await this.savePending(ctx, {
+      id: ev.id, issue, reason: "ledger write not confirmed", effect: null, at: ctx.ev.at,
+      draft: { idempotency_key: ev.idempotency_key, summary: ev.summary, changes: ev.changes.map((c) => ({ entity: c.entity, after: c.after })), decision_ids: ev.decision_ids, actor: ev.actor, source: ev.source, at: ev.at, id_prefix: `act-${issue}-`, ...(ev.type === "compensation" ? { type: "compensation" as const, compensates: ev.compensates } : {}) },
+    });
   }
 
   /** At the start of every event for an issue: finish what an earlier run could not confirm (reading live state first). */
@@ -578,6 +594,7 @@ export class Desk {
       result.steps.push({ id: `undo:${actionId}`, summary: `undo ${actionId}: ${target.summary}`, gate: applyGate.gate, policy_row: applyGate.policy_row, status: "done", action_id: u.event.id });
       return applyGate;
     }
+    if (u.status === "pending") await this.keepPending(ctx, loc.issue, u.event);
     result.steps.push({ id: `undo:${actionId}`, summary: "undo", gate: "hold", policy_row: "none", status: "pending", reason: u.status });
     return { gate: "hold", policy_row: "none", description: u.status };
   }
@@ -616,6 +633,7 @@ export class Desk {
       actor: ev.actor, source: { message_id: ev.event_id, quote: "" }, at: ev.at, id_prefix: `act-${loc.issue}-`,
     });
     const id = res.status === "committed" || res.status === "duplicate" || res.status === "pending" ? res.event.id : "";
+    if (res.status === "pending") await this.keepPending(ctx, loc.issue, res.event);
     if (id) result.action_ids.push(id);
     result.steps.push({ id: `${verb}:${propId}`, summary: `${verb} ${propId}`, gate: applyGate.gate, policy_row: applyGate.policy_row, status: res.status === "pending" ? "pending" : "done", action_id: id });
     return applyGate;
