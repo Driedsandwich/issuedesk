@@ -33,11 +33,17 @@ test("unseen: a German question is typed question and routed by its keyword", as
 });
 
 test("unseen: a typo report in the documentation is typed and routed to the docs owner", async () => {
-  const w = buildWorld(opened("Docs typo in tutorial", "Step 2 of the tutorial has a typo in the word install."), CONFIG, OPEN);
+  // with no other open issue there is nothing to be a repeat of (against the fixed list, #105 is a plausible low-score candidate and goes to a maintainer)
+  const w = buildWorld(opened("Docs typo in tutorial", "Step 2 of the tutorial has a typo in the word install."), CONFIG, []);
   const r = await w.desk.handle(w.event);
   assert.equal(r.d.D1_type, "bug");
   assert.equal(r.d.D3_owner, "docs-owner-demo");
   assert.equal(r.d.D5_gate, "apply");
+  const w2 = buildWorld(opened("Docs typo in tutorial", "Step 2 of the tutorial has a typo in the word install."), CONFIG, OPEN);
+  const r2 = await w2.desk.handle(w2.event);
+  assert.equal(r2.d.D2_duplicate, 105);
+  assert.equal(r2.d.D5_gate, "escalate_to_maintainer");
+  assert.ok(!botComments(w2)[0]!.body.includes("105"), "a low-score candidate was named in public");
 });
 
 test("unseen: a Japanese request with no area keyword gets no owner and goes to the maintainers", async () => {
