@@ -59,7 +59,14 @@ function show(r: DeskResult, c: ReplayCase, calls: { method: string; path: strin
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
   if (cmd === "replay" && rest[0]) {
-    const input = JSON.parse(readFileSync(rest[0], "utf8")) as ReplayCase & { title?: string; body?: string; number?: number; labels?: string[] };
+    let parsed = JSON.parse(readFileSync(rest[0], "utf8")) as unknown;
+    if (Array.isArray(parsed)) {
+      const want = arg(rest, "--case");
+      const hit = (parsed as { id?: string }[]).find((x) => x.id === want);
+      if (!hit) throw new Error(`${rest[0]} holds ${parsed.length} cases; pick one with --case <id> (${(parsed as { id?: string }[]).map((x) => x.id).join(", ")})`);
+      parsed = hit;
+    }
+    const input = parsed as ReplayCase & { title?: string; body?: string; number?: number; labels?: string[] };
     const c: ReplayCase = input.issue ? input : { issue: { title: input.title ?? "", body: input.body ?? "" }, issue_number: input.number, setup: { issue_labels: (input.labels ?? []).map((name) => ({ name })) } };
     const config = loadConfig(arg(rest, "--config") ?? "desk_config.json");
     const openPath = arg(rest, "--open");
@@ -105,7 +112,7 @@ async function main(): Promise<void> {
     for (const x of q) console.log(`#${x.issue} [${x.kind}] ${x.id}: ${x.text}`);
     return;
   }
-  console.log("usage:\n  issuedesk replay <issue.json> [--config desk_config.json] [--open open_issues.json] [--save-ledger <dir>] [--json]\n  issuedesk explain <action-id> [--ledger-dir <dir>]\n  issuedesk queue [--ledger-dir <dir>]");
+  console.log("usage:\n  issuedesk replay <issue.json> [--case <id>] [--config desk_config.json] [--open open_issues.json] [--save-ledger <dir>] [--json]\n  issuedesk explain <action-id> [--ledger-dir <dir>]\n  issuedesk queue [--ledger-dir <dir>]");
   process.exitCode = cmd ? 2 : 0;
 }
 

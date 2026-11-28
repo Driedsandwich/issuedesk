@@ -18,10 +18,10 @@ Status: stage 1 built (28 Nov 2026). Read `docs/SPEC.md` for the idea, `docs/TES
 ```
 npm install
 npm test                                  # type check, build, 51 tests (16 fixed cases + unseen inputs, failures, undo, SLA, ledger branch)
-node dist/cli.js replay tests/fixed/cases.json   # needs one case object: see below
+node dist/cli.js replay tests/fixed/cases.json --case E05 --config tests/fixed/desk_config.json --open tests/fixed/open_issues.json
 ```
 
-`replay` takes one issue as JSON. Either a plain `{"title": "...", "body": "..."}` or one object from `tests/fixed/cases.json`. It runs the real code against a fake GitHub and prints the decisions, the gate, the steps, the requests it would send and the comment it would post:
+`replay` takes one issue as JSON: a plain `{"title": "...", "body": "..."}`, one case object, or the fixed cases file with `--case <id>`. It runs the real code against a fake GitHub and prints the decisions, the gate, the steps, the requests it would send and the comment it would post:
 
 ```
 node dist/cli.js replay my_issue.json --config tests/fixed/desk_config.json --open tests/fixed/open_issues.json --save-ledger ./dry_ledger
