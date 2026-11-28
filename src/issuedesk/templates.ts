@@ -89,10 +89,11 @@ export function unknownIdComment(kind: "action" | "proposal", id: string, marker
 }
 
 /** Posted when the desk's record could not be written to the ledger branch. It repeats nothing from the report; the hidden part carries only ids. */
-export function delayedLedgerComment(payloadLine: string, marker: string): string {
+export function delayedLedgerComment(waiting: StepLine[], payloadLine: string, marker: string): string {
   return [
-    "The issue desk did its work on this issue (see the actions listed above), but GitHub kept refusing the commit that writes the desk's own record to the `desk-ledger` branch, so the record is **delayed**.",
-    "The record is kept in this comment (its hidden part holds only ids) and the next hourly run writes it. Until then `/desk undo <action id>` and `issuedesk explain` may not know the action ids above. Nothing was dropped and nothing needs approval.",
+    "GitHub kept refusing the commit that writes the issue desk's own record of this issue to the `desk-ledger` branch, so the record is **delayed**. What the desk did on the issue itself (labels, assignment, comments) is done; only its record of it is waiting.",
+    waiting.length > 0 ? ["Records waiting to be written:", ...waiting.map((w) => `- \`${w.action_id}\` ${w.text}`)].join("\n") : "What is waiting is the record of the desk's decisions.",
+    "The records are kept in this comment (its hidden part holds only ids and fixed texts) and the next hourly run writes them. Until then `/desk undo <action id>` and `issuedesk explain` do not know the ids listed here. Nothing was dropped and nothing needs approval.",
     payloadLine,
     marker,
   ].join("\n\n");

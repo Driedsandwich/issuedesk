@@ -24,7 +24,8 @@ interface Segment {
   text: string;
 }
 
-const FRAME = /^\s*(?:File "[^"\n]{1,300}", line \d+|at\s+\S[^\n]{0,300}\([^()\s]+:\d+(?::\d+)?\)\s*$|[\w./\\-]{1,300}:\d+(?::\d+)?:\s)/;
+// a file name with an extension is required in the last two forms, so that "10:22:33: build started" (a time stamp) is not a frame
+const FRAME = /^\s*(?:File "[^"\n]{1,300}", line \d+|at\s+\S[^\n]{0,300}\([^()\s]*\.\w{1,8}:\d+(?::\d+)?\)\s*$|[\w./\\-]{0,300}\w\.\w{1,8}:\d+(?::\d+)?:\s)/;
 const FLAG = /(?:^|\s)--?[A-Za-z][\w-]*/;
 const QUOTED = /"[^"\n]{1,300}"|'[^'\n]{1,300}'/g;
 

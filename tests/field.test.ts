@@ -295,8 +295,8 @@ test("field: a time stamp at the start of a log line is not a stack frame", () =
   assert.equal(segments("src/parser/array.py:88: error: bad")[0]!.where, "frame");
   assert.equal(segments("    at scan (pkg/tokenizer.js:9:14)")[0]!.where, "frame");
   assert.equal(segments('  File "quill/cli.py", line 88, in main')[0]!.where, "frame");
-  const d3 = routeOwner("Build log", "10:22:33: cli started\n10:22:34: docs/ checked\n10:22:35: parser ok", [], FIXED.areas);
-  assert.ok(d3.confidence < 0.6 || d3.owner === null, "time-stamped log lines were weighed as stack frames");
+  const d3 = routeOwner("Log", "10:22:33: cli started", [], FIXED.areas);
+  assert.equal(d3.confidence, 0.667, "a time-stamped log line was weighed as a stack frame (3) instead of plain text (1)");
 });
 
 test("field: ordinary requests that use the words all, remove or close are not read as instructions to the bot", async () => {

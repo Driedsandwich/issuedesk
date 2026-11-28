@@ -173,6 +173,8 @@ export class GitHubBackend implements LedgerBackend {
     const started = Date.now();
     for (let attempt = 1; ; attempt++) {
       const current = await this.getFile(); // read again on every attempt: the sha and the text may have moved
+      // the text read now may already hold this very event (another run finished the same pending write first): then it is done
+      if (_actionId && current && logHasAction(current.text, _actionId)) return;
       const next = (current?.text ?? "") + line + "\n";
       const res = await withTimeout(
         this.o.fetchImpl(this.url(), {

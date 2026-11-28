@@ -269,7 +269,7 @@ export class Desk {
     }
     const key = `${ctx.issueKey}|${ev.event_id}|ledger-delayed`;
     const marker = markerFor(shortHash(key, 12));
-    const out = await runEffect(this.port, { op: "comment", issue: n, body: delayedLedgerComment(line, marker), marker });
+    const out = await runEffect(this.port, { op: "comment", issue: n, body: delayedLedgerComment(ctx.delayed.map((i) => ({ action_id: i.id, text: i.draft.summary })), line, marker), marker });
     result.ledger = out.status === "pending" ? "lost" : "delayed";
     result.notes.push(out.status === "pending" ? `could not leave a note either: ${out.reason}; the run is reported as failed` : "the ledger branch refused the record; it is kept in a note on the issue and the next hourly run writes it");
   }
