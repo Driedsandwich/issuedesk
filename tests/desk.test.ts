@@ -201,6 +201,15 @@ test("failure: when GitHub refuses the write twice the action stays pending, not
   assert.equal((await w.desk.queue()).filter((q) => q.kind === "pending_write").length, 0);
 });
 
+test("failure: the hourly run also finishes a pending write", async () => {
+  const w = worldWithFlaky(opened("Parser crashes", "ParseError: x (E_PARSE_504)"), { match: /POST \/repos\/.*\/comments$/, mode: "refuse", times: 2 });
+  const r1 = await w.desk.handle(w.event);
+  assert.equal(r1.pending.length, 1);
+  await w.desk.runSchedule(new Date(new Date(w.event.at).getTime() + 3_600_000).toISOString());
+  assert.equal(botComments(w).length, 1);
+  assert.equal((await w.store.loadPending(w.issueNumber)).length, 0);
+});
+
 test("failure: a request that never answers is cut off by the time limit and left pending", async () => {
   const w = worldWithFlaky(opened("Parser crashes", "ParseError: x (E_PARSE_502)"), { match: /POST \/repos\/.*\/comments$/, mode: "hang", times: 2 }, 40);
   const r = await w.desk.handle(w.event);

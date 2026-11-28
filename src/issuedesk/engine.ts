@@ -563,6 +563,7 @@ export class Desk {
   async runSchedule(at: string): Promise<{ issue: number; step: string }[]> {
     const done: { issue: number; step: string }[] = [];
     for (const n of await this.store.knownIssues()) {
+      await this.recoverPending(n); // the hourly run also finishes writes an earlier run could not confirm
       const ledger = await this.store.ledger(n);
       const nz = ledger.get(`nudge:${n}`);
       const s = nz.data as { owner: string; due_at: string; escalate_at: string; created_at: string; status: string } | null;

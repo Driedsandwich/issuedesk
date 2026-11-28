@@ -40,7 +40,7 @@ export function triageComment(i: TriageCommentInput): string {
     out.push(`- Area: ${i.d3.area}, owner ${mention(i.owner_assigned)} (rule \`${i.d3.rule}\`, decision \`${i.d3_id}\`).`);
     out.push(`- ${mention(i.owner_assigned)} is asked to acknowledge within ${i.acknowledge_hours} h; I will remind them after ${i.nudge_after_hours} h if nobody has.`);
   }
-  if (i.owner_note) out.push(`- ${i.owner_note}`);
+  if (i.owner_note) out.push(`- ${i.owner_note} ${i.maintainers.map(mention).join(" ")}: please assign someone.`);
   if (i.no_owner) {
     out.push(`- No area rule named an owner (decision \`${i.d3_id}\`). ${i.maintainers.map(mention).join(" ")}: please take this or tell me which area it belongs to.`);
   }
