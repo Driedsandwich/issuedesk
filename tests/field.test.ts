@@ -25,7 +25,13 @@ const OPEN = JSON.parse(readFileSync(join(root, "tests/fixed/open_issues.json"),
 const opened = (n: number, title: string, body: string, extra: Partial<ReplayCase> = {}): ReplayCase => ({ id: `f${n}`, event: "issues.opened", actor: "someone-new", actor_has_write: false, issue: { title, body }, issue_number: n, ...extra });
 // the ledger-side answers of the product are read through these two helpers so that this file compiles against the code before the fix
 const ledgerState = (r: unknown): string | undefined => (r as { ledger?: string }).ledger;
-const noWait = { sleep: async () => undefined, jitter: () => 0 } as Record<string, unknown>;
+// Backing off is shortened 25 times and the spread is a fixed sequence per run, so the test is quick and repeatable but
+// the writers still wait different times (writers that all wake at the same moment would collide for ever).
+let seeds = 0;
+const backoff = (): Record<string, unknown> => {
+  let x = 7919 * ++seeds;
+  return { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, Math.ceil(ms / 25))), jitter: () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648) };
+};
 
 function branchWorld(cases: ReplayCase[], config = FIXED) {
   const sim = new SimGitHub();
@@ -34,7 +40,7 @@ function branchWorld(cases: ReplayCase[], config = FIXED) {
     new Desk({
       config,
       port: new RestGithub({ repo: sim.repo, token: "t", fetchImpl: sim.fetch }),
-      store: githubStore({ repo: sim.repo, token: "t", fetchImpl: sim.fetch, ...noWait }),
+      store: githubStore({ repo: sim.repo, token: "t", fetchImpl: sim.fetch, ...backoff() }),
       botLogin: sim.botLogin,
     });
   return { sim, worlds, make };

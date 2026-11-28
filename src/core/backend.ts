@@ -74,6 +74,14 @@ export interface GitHubBackendOptions {
   apiBase?: string;
   userAgent?: string;
   fetchImpl?: typeof fetch;
+  /** How many times a commit that lost a race (409/422) is made again after re-reading the file. Default 8. */
+  conflictRetries?: number;
+  /** No new attempt is started after this long since the first one, so a write never outlives the caller's own time limit. Default 20 s. */
+  retryBudgetMs?: number;
+  /** Waiting between attempts; replaceable so tests do not wait. */
+  sleep?: (ms: number) => Promise<void>;
+  /** A number in [0, 1) that spreads the waiting of writers that collided; replaceable for tests. */
+  jitter?: () => number;
 }
 
 export class GitHubConflictError extends Error {
@@ -86,12 +94,17 @@ export class GitHubConflictError extends Error {
 /**
  * GitHub backend: the ledger file is one file in a repository; every applied action is one commit whose message
  * carries the action id. Uses the REST "contents" API (GET to read the file and its sha, PUT to commit).
- * A stale sha makes GitHub answer 409 or 422; that is reported as GitHubConflictError and the ledger leaves the
- * action pending, then checks hasAction() before it tries again.
+ * A stale sha, or another commit landing on the same branch first (any file: the head of the branch moved), makes GitHub
+ * answer 409 or 422. Nothing was written then, so the commit is made again: the file is read again (new sha, new text), the
+ * line is appended to what is there now, and the waiting grows with a random spread so that writers that collided do not
+ * collide again. After the last attempt it is reported as GitHubConflictError; the ledger then leaves the action pending
+ * and checks hasAction() before it tries again.
  */
 export class GitHubBackend implements LedgerBackend {
   readonly name: string;
   private readonly o: Required<Omit<GitHubBackendOptions, "fetchImpl">> & { fetchImpl: typeof fetch };
+  private static readonly BASE_WAIT_MS = 300;
+  private static readonly MAX_WAIT_MS = 4_000;
 
   constructor(opts: GitHubBackendOptions) {
     this.o = {
@@ -99,6 +112,10 @@ export class GitHubBackend implements LedgerBackend {
       timeoutMs: 10_000,
       apiBase: "https://api.github.com",
       userAgent: "ledger-client",
+      conflictRetries: 8,
+      retryBudgetMs: 20_000,
+      sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+      jitter: () => Math.random(),
       fetchImpl: opts.fetchImpl ?? fetch,
       // an option passed as undefined must not wipe out its default
       ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined)),
@@ -148,24 +165,33 @@ export class GitHubBackend implements LedgerBackend {
   }
 
   async appendEvent(line: string, commitMessage: string, _actionId?: string): Promise<void> {
-    const current = await this.getFile();
-    const next = (current?.text ?? "") + line + "\n";
-    const res = await withTimeout(
-      this.o.fetchImpl(this.url(), {
-        method: "PUT",
-        headers: { ...this.headers(), "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: commitMessage,
-          content: Buffer.from(next, "utf8").toString("base64"),
-          branch: this.o.branch,
-          ...(current ? { sha: current.sha } : {}),
+    const started = Date.now();
+    for (let attempt = 1; ; attempt++) {
+      const current = await this.getFile(); // read again on every attempt: the sha and the text may have moved
+      const next = (current?.text ?? "") + line + "\n";
+      const res = await withTimeout(
+        this.o.fetchImpl(this.url(), {
+          method: "PUT",
+          headers: { ...this.headers(), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: commitMessage,
+            content: Buffer.from(next, "utf8").toString("base64"),
+            branch: this.o.branch,
+            ...(current ? { sha: current.sha } : {}),
+          }),
         }),
-      }),
-      this.o.timeoutMs,
-      "GitHub PUT",
-    );
-    if (res.status === 409 || res.status === 422) throw new GitHubConflictError(`GitHub rejected the commit (${res.status}); the file changed under us`);
-    if (!res.ok) throw new Error(`GitHub PUT failed: ${res.status}`);
+        this.o.timeoutMs,
+        "GitHub PUT",
+      );
+      if (res.ok) return;
+      if (res.status !== 409 && res.status !== 422) throw new Error(`GitHub PUT failed: ${res.status}`);
+      // 409/422: the commit was refused, nothing was written, so making it again cannot double it
+      const wait = Math.round(Math.min(GitHubBackend.MAX_WAIT_MS, GitHubBackend.BASE_WAIT_MS * 2 ** (attempt - 1)) * (0.5 + 0.5 * this.o.jitter()));
+      if (attempt > this.o.conflictRetries || Date.now() - started + wait > this.o.retryBudgetMs) {
+        throw new GitHubConflictError(`GitHub rejected the commit (${res.status}); the file changed under us (gave up after ${attempt} attempt${attempt === 1 ? "" : "s"})`);
+      }
+      await this.o.sleep(wait);
+    }
   }
 
   async hasAction(actionId: string): Promise<boolean> {

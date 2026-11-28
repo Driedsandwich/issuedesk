@@ -10,6 +10,12 @@ export interface GitStoreOptions {
   fetchImpl?: typeof fetch;
   apiBase?: string;
   timeoutMs?: number;
+  /** Time limit for one ledger write, retries included. Must be longer than the retry budget of the backend (20 s by default). */
+  ledgerTimeoutMs?: number;
+  conflictRetries?: number;
+  retryBudgetMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  jitter?: () => number;
 }
 
 export const LEDGER_BRANCH = "desk-ledger";
@@ -53,18 +59,21 @@ export async function ensureLedgerBranch(o: GitStoreOptions): Promise<"existed" 
 
 export function githubStore(o: GitStoreOptions): BackedStore {
   const branch = o.branch ?? LEDGER_BRANCH;
-  const be = (path: string) => new GitHubBackend({ repo: o.repo, token: o.token, path, branch, userAgent: "issuedesk", fetchImpl: o.fetchImpl, apiBase: o.apiBase, timeoutMs: o.timeoutMs });
+  const be = (path: string) => new GitHubBackend({ repo: o.repo, token: o.token, path, branch, userAgent: "issuedesk", fetchImpl: o.fetchImpl, apiBase: o.apiBase, timeoutMs: o.timeoutMs, conflictRetries: o.conflictRetries, retryBudgetMs: o.retryBudgetMs, sleep: o.sleep, jitter: o.jitter });
   const c = { repo: o.repo, token: o.token, apiBase: o.apiBase ?? "https://api.github.com", timeoutMs: o.timeoutMs ?? 10_000, fetchImpl: o.fetchImpl ?? fetch };
   return new BackedStore({
     ledgerBackend: (n) => be(`ledger/issue-${n}.jsonl`),
     decisionsBackend: (n) => be(`ledger/issue-${n}.decisions.jsonl`),
     pendingBackend: (n) => be(`ledger/issue-${n}.pending.jsonl`),
-    timeoutMs: o.timeoutMs,
+    // the ledger's own time limit has to outlast the retries of one write, or a write could land after it was called pending
+    timeoutMs: o.ledgerTimeoutMs ?? 45_000,
     list: async () => {
       const r = await api(c, "GET", `/contents/ledger?ref=${encodeURIComponent(branch)}`);
       if (r.status === 404) return [];
       if (r.status !== 200) throw new Error(`could not list the ledger: GitHub answered ${r.status}`);
-      return (r.json as { name: string }[]).map((f) => /^issue-(\d+)\.jsonl$/.exec(f.name)).filter((m): m is RegExpExecArray => !!m).map((m) => Number(m[1])).sort((a, b) => a - b);
+      // an issue whose only file is a pending list (its ledger file could not be written) is known too, so the hourly run finishes it
+      const nums = (r.json as { name: string }[]).map((f) => /^issue-(\d+)\.(?:pending\.)?jsonl$/.exec(f.name)).filter((m): m is RegExpExecArray => !!m).map((m) => Number(m[1]));
+      return [...new Set(nums)].sort((a, b) => a - b);
     },
   });
 }

@@ -398,12 +398,14 @@ test("ledger branch: events are committed to desk-ledger through the contents AP
   assert.equal(sim.writes().length, 0, "a re-delivery wrote something: " + sim.writes().map((c) => c.method + " " + c.path).join(", "));
 });
 
-test("ledger branch: a write conflict on the contents API leaves the action pending instead of losing or doubling it", async () => {
+test("ledger branch: a write conflict that does not go away leaves the action pending instead of losing or doubling it", async () => {
+  // changed on 2026-11-28: one 409 used to leave the action pending; now a 409 is retried, so the refusal has to outlast all attempts (1 + 8)
   const sim = new SimGitHub();
-  let conflicts = 1;
+  let conflicts = 9;
+  const quick = { sleep: async () => undefined, jitter: () => 0 };
   sim.hook = ({ method, path }) => (method === "PUT" && path.startsWith("/contents/ledger/issue-") && !path.includes("decisions") && !path.includes("pending") && conflicts-- > 0 ? new Response("{}", { status: 409 }) : null);
   const port = new RestGithub({ repo: sim.repo, token: "t", fetchImpl: sim.fetch });
-  const store = githubStore({ repo: sim.repo, token: "t", fetchImpl: sim.fetch });
+  const store = githubStore({ repo: sim.repo, token: "t", fetchImpl: sim.fetch, ...quick });
   await ensureLedgerBranch({ repo: sim.repo, token: "t", fetchImpl: sim.fetch });
   const w = buildWorld(opened("Parser crashes", "ParseError: x (E_PARSE_531)"), CONFIG, OPEN, { sim });
   const desk = new Desk({ config: CONFIG, port, store, botLogin: sim.botLogin });
@@ -411,8 +413,21 @@ test("ledger branch: a write conflict on the contents API leaves the action pend
   assert.ok(r.pending.length >= 1, "the failed ledger write must be reported as pending");
   assert.equal(labelsOn(w).filter((l) => l === "bug").length, 1, "the label must exist once");
   // the next event for the same issue recovers it
-  const again = await new Desk({ config: CONFIG, port, store: githubStore({ repo: sim.repo, token: "t", fetchImpl: sim.fetch }), botLogin: sim.botLogin }).recoverPending(w.issueNumber);
+  const again = await new Desk({ config: CONFIG, port, store: githubStore({ repo: sim.repo, token: "t", fetchImpl: sim.fetch, ...quick }), botLogin: sim.botLogin }).recoverPending(w.issueNumber);
   assert.ok(again.length >= 1);
+});
+
+test("ledger branch: one 409 is retried and nothing is left pending", async () => {
+  const sim = new SimGitHub();
+  let conflicts = 1;
+  sim.hook = ({ method, path }) => (method === "PUT" && path.startsWith("/contents/ledger/issue-") && !path.includes("decisions") && !path.includes("pending") && conflicts-- > 0 ? new Response("{}", { status: 409 }) : null);
+  const port = new RestGithub({ repo: sim.repo, token: "t", fetchImpl: sim.fetch });
+  await ensureLedgerBranch({ repo: sim.repo, token: "t", fetchImpl: sim.fetch });
+  const w = buildWorld(opened("Parser crashes", "ParseError: x (E_PARSE_532)"), CONFIG, OPEN, { sim });
+  const desk = new Desk({ config: CONFIG, port, store: githubStore({ repo: sim.repo, token: "t", fetchImpl: sim.fetch, sleep: async () => undefined, jitter: () => 0 }), botLogin: sim.botLogin });
+  const r = await desk.handle(w.event);
+  assert.equal(r.pending.length, 0);
+  assert.equal(sim.calls.filter((c) => c.status === 409).length, 1);
 });
 
 // ---------------------------------------------------------------- Actions entry point and the core boundary
