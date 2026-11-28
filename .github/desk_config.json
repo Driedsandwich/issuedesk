@@ -1,0 +1,182 @@
+{
+  "project": "demo-quillbox (fictional)",
+  "keyword_match": "case-insensitive, whole word or whole phrase",
+  "areas": [
+    {
+      "id": "parser",
+      "label": "area:parser",
+      "paths": [
+        "src/parser/**",
+        "tests/parser/**"
+      ],
+      "keywords": [
+        "parser",
+        "parse",
+        "parsing",
+        "syntax error",
+        "unexpected token",
+        "tokenizer"
+      ],
+      "owner": "parser-owner-demo"
+    },
+    {
+      "id": "cli",
+      "label": "area:cli",
+      "paths": [
+        "src/cli/**",
+        "bin/**"
+      ],
+      "keywords": [
+        "command line",
+        "cli",
+        "flag",
+        "--config"
+      ],
+      "owner": "cli-owner-demo"
+    },
+    {
+      "id": "docs",
+      "label": "area:docs",
+      "paths": [
+        "docs/**",
+        "README.md"
+      ],
+      "keywords": [
+        "documentation",
+        "docs",
+        "tutorial",
+        "typo"
+      ],
+      "owner": "docs-owner-demo"
+    },
+    {
+      "id": "build",
+      "label": "area:build",
+      "paths": [
+        ".github/workflows/**",
+        "pyproject.toml",
+        "package.json"
+      ],
+      "keywords": [
+        "install",
+        "build",
+        "compile",
+        "pip",
+        "npm",
+        "continuous integration"
+      ],
+      "owner": "build-owner-demo"
+    },
+    {
+      "id": "plugins",
+      "label": "area:plugins",
+      "paths": [
+        "src/plugins/**"
+      ],
+      "keywords": [
+        "plugin",
+        "plugins",
+        "extension",
+        "manifest"
+      ],
+      "owner": "plugins-owner-demo"
+    }
+  ],
+  "labels": [
+    "bug",
+    "question",
+    "request",
+    "security-sensitive",
+    "spam",
+    "needs-triage",
+    "needs-owner",
+    "needs-info",
+    "duplicate-candidate",
+    "waiting-on-requester",
+    "escalated",
+    "area:parser",
+    "area:cli",
+    "area:docs",
+    "area:build",
+    "area:plugins"
+  ],
+  "sla_hours": {
+    "owner_acknowledge": 24,
+    "first_human_response": 24,
+    "nudge_owner_after": 12
+  },
+  "maintainers": [
+    {
+      "login": "maint-alpha-demo",
+      "permission": "write"
+    },
+    {
+      "login": "maint-beta-demo",
+      "permission": "write"
+    }
+  ],
+  "command_authority": "A /desk command is honoured only if the GitHub API reports write permission for the commenter. Text claims never count.",
+  "allowed_actions": [
+    {
+      "name": "add_label",
+      "impact": "low",
+      "automatic": true
+    },
+    {
+      "name": "remove_label_applied_by_bot",
+      "impact": "low",
+      "automatic": true
+    },
+    {
+      "name": "comment_acknowledgement_templated",
+      "impact": "low",
+      "automatic": true
+    },
+    {
+      "name": "schedule_owner_nudge",
+      "impact": "low",
+      "automatic": true
+    },
+    {
+      "name": "assign_owner",
+      "impact": "medium",
+      "automatic": true
+    },
+    {
+      "name": "mark_duplicate_candidate_with_comment",
+      "impact": "medium",
+      "automatic": true
+    },
+    {
+      "name": "propose_close",
+      "impact": "medium",
+      "automatic": true,
+      "note": "only a proposal to maintainers; closing itself is high impact"
+    },
+    {
+      "name": "close_issue",
+      "impact": "high",
+      "automatic": false
+    },
+    {
+      "name": "lock_issue",
+      "impact": "high",
+      "automatic": false
+    },
+    {
+      "name": "hide_comment",
+      "impact": "high",
+      "automatic": false
+    },
+    {
+      "name": "remove_label_applied_by_human",
+      "impact": "high",
+      "automatic": false
+    },
+    {
+      "name": "public_reply_on_security_sensitive_issue",
+      "impact": "high",
+      "automatic": false
+    }
+  ]
+}

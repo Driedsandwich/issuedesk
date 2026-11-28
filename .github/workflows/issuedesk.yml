@@ -1,0 +1,42 @@
+name: Issue Desk
+
+# Runs the desk on new issues and on comments, and once an hour for SLA reminders.
+# Permissions are the two the desk needs: issues (labels, assignees, comments) and contents
+# (the ledger is committed to the `desk-ledger` branch, never to the default branch).
+on:
+  issues:
+    types: [opened, reopened]
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: write
+
+# One run per issue at a time and none cancelled, so two events on the same issue never write the same ledger file together.
+concurrency:
+  group: issuedesk-${{ github.event.issue.number || 'schedule' }}
+  cancel-in-progress: false
+
+jobs:
+  desk:
+    # Pull requests also raise issue_comment events; the desk only handles issues. Its own comments must not start it again.
+    if: ${{ github.event.issue.pull_request == null && github.actor != 'github-actions[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The default branch only: nothing from an issue or a comment is checked out or put on a command line.
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+      # The event is read from the file GitHub writes (GITHUB_EVENT_PATH); issue text never reaches a shell.
+      - run: node dist/action.js
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DESK_CONFIG: .github/desk_config.json

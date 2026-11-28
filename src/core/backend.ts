@@ -100,7 +100,8 @@ export class GitHubBackend implements LedgerBackend {
       apiBase: "https://api.github.com",
       userAgent: "ledger-client",
       fetchImpl: opts.fetchImpl ?? fetch,
-      ...opts,
+      // an option passed as undefined must not wipe out its default
+      ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined)),
     } as GitHubBackend["o"];
     this.name = `github:${opts.repo}/${opts.path}`;
   }

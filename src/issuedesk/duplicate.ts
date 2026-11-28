@@ -43,7 +43,7 @@ export function errorLines(text: string): string[] {
   for (const raw of text.split(/\r?\n/)) {
     const line = normaliseLine(raw);
     if (line.length < 12 || line.length > 200) continue;
-    if (/\b(?:error|exception|traceback|failed|failure)\b/.test(line) && !/^(?:log|steps?|actual|expected)\b/.test(line)) out.add(line);
+    if (/(?:error|exception|traceback|failed|failure)\b/.test(line) && !/^(?:log|steps?|actual|expected)\b/.test(line)) out.add(line);
   }
   return [...out].sort();
 }

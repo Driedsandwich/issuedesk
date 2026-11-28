@@ -1,6 +1,7 @@
 // Text helpers: whole-word matching with our own boundaries, tokenising, light stemming, glob handling.
 
 const WORD = /[\p{L}\p{N}_]/u;
+const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
 export function isWordChar(ch: string | undefined): boolean {
   return ch !== undefined && ch !== "" && WORD.test(ch);
@@ -15,8 +16,9 @@ export function findPhrase(text: string, phrase: string, from = 0): { start: num
   while (i !== -1) {
     const before = i > 0 ? hay[i - 1] : undefined;
     const after = hay[i + needle.length];
-    const needsLeft = isWordChar(needle[0]);
-    const needsRight = isWordChar(needle[needle.length - 1]);
+    // CJK text has no spaces between words, so a CJK edge cannot be a word boundary
+    const needsLeft = isWordChar(needle[0]) && !CJK_CHAR.test(needle[0]!);
+    const needsRight = isWordChar(needle[needle.length - 1]) && !CJK_CHAR.test(needle[needle.length - 1]!);
     if ((!needsLeft || !isWordChar(before)) && (!needsRight || !isWordChar(after))) return { start: i, end: i + needle.length };
     i = hay.indexOf(needle, i + 1);
   }
