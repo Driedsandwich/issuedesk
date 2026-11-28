@@ -17,7 +17,7 @@
         "unexpected token",
         "tokenizer"
       ],
-      "owner": "parser-owner-demo"
+      "owner": "Driedsandwich"
     },
     {
       "id": "cli",
@@ -32,7 +32,7 @@
         "flag",
         "--config"
       ],
-      "owner": "cli-owner-demo"
+      "owner": "Driedsandwich"
     },
     {
       "id": "docs",
@@ -47,7 +47,7 @@
         "tutorial",
         "typo"
       ],
-      "owner": "docs-owner-demo"
+      "owner": "Driedsandwich"
     },
     {
       "id": "build",
@@ -65,7 +65,7 @@
         "npm",
         "continuous integration"
       ],
-      "owner": "build-owner-demo"
+      "owner": "Driedsandwich"
     },
     {
       "id": "plugins",
@@ -79,7 +79,7 @@
         "extension",
         "manifest"
       ],
-      "owner": "plugins-owner-demo"
+      "owner": "Driedsandwich"
     }
   ],
   "labels": [
@@ -107,11 +107,7 @@
   },
   "maintainers": [
     {
-      "login": "maint-alpha-demo",
-      "permission": "write"
-    },
-    {
-      "login": "maint-beta-demo",
+      "login": "Driedsandwich",
       "permission": "write"
     }
   ],
