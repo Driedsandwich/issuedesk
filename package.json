@@ -1,0 +1,20 @@
+{
+  "name": "issuedesk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Triages GitHub issues, names who owes a reply, never repeats sensitive reports in public, and hands risky actions to a maintainer.",
+  "type": "module",
+  "bin": { "issuedesk": "dist/cli.js" },
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "node scripts/build.mjs",
+    "test": "npm run typecheck && npm run build && node --test \"dist-tests/*.test.js\"",
+    "issuedesk": "node dist/cli.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "esbuild": "^0.28.0",
+    "typescript": "^7.0.2"
+  }
+}
