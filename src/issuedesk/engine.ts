@@ -18,12 +18,13 @@ import { classify } from "./classify";
 import { findDuplicate } from "./duplicate";
 import { markerFor, runEffect, verifyEffect, type Effect, type EffectOutcome } from "./effects";
 import { decideGate, impactOf, mostRestrictive, type GateResult } from "./gate";
+import { encodeDelayed, parseDelayed, type DelayedPayload } from "./delayed";
 import { injectionSignals } from "./injection";
 import { planTriage, type ProposalSpec, type Step } from "./plan";
 import { routeOwner } from "./route";
 import { assessSensitivity } from "./sensitivity";
 import type { LedgerStore, PendingItem } from "./store";
-import { escalationComment, neutralAck, nudgeComment, refusedUndoComment, triageComment, unknownIdComment, withdrawnComment, type StepLine } from "./templates";
+import { caughtUpLedgerComment, delayedLedgerComment, escalationComment, neutralAck, nudgeComment, refusedUndoComment, triageComment, unknownIdComment, withdrawnComment, type StepLine } from "./templates";
 import type { DeskConfig, DeskEvent, Decision1, Decision2, Decision3, Decision4, Gate, IssueType, IssueView, Sensitivity } from "./types";
 
 export const BOT_LABEL_ENTITY = (n: number, name: string) => `label:${n}:${name}`;
@@ -52,6 +53,14 @@ export interface DeskResult {
   pending: string[];
   notes: string[];
   comment_body: string | null;
+  /**
+   * What became of the desk's own record of this event:
+   *  recorded: written to the ledger branch (or there was nothing to write);
+   *  pending:  some writes are in the pending list on the ledger branch and the next event or hourly run finishes them;
+   *  delayed:  the branch would not take even the pending list, so the record sits in a note on the issue for the next hourly run;
+   *  lost:     no durable place could be found (a sensitive issue gets no public note); the job must fail so that a person sees it.
+   */
+  ledger: "recorded" | "pending" | "delayed" | "lost";
 }
 
 export interface DeskOptions {
@@ -74,6 +83,10 @@ interface Ctx {
   log: DecisionLog;
   result: DeskResult;
   issueKey: string;
+  /** Pending items the ledger branch would not take, and what the run could not append: they travel in a note on the issue. */
+  delayed: PendingItem[];
+  delayedDecisions: Decision[] | null;
+  doneDraft: ActionDraft | null;
 }
 
 export interface ParsedCommand {
@@ -126,7 +139,7 @@ export class Desk {
     const blank = (mode: DeskResult["mode"], gate: Gate, row: string, note: string): DeskResult => ({
       event_id: ev.event_id, issue_number: n, mode,
       d: { D1_type: null, D2_duplicate: null, D3_owner: null, D4_sensitivity: null, D5_gate: gate },
-      policy_row: row, decisions: [], steps: [], action_ids: [], proposal_ids: [], pending: [], notes: [note], comment_body: null,
+      policy_row: row, decisions: [], steps: [], action_ids: [], proposal_ids: [], pending: [], notes: [note], comment_body: null, ledger: "recorded",
     });
     if (ev.actor_is_bot || ev.actor === this.botLogin || ev.actor.endsWith("[bot]")) return blank("ignored", "hold", "none", "event caused by a bot account; ignored so the desk cannot answer itself");
     if (ev.name === "issues" && !["opened", "reopened"].includes(ev.action)) return blank("ignored", "hold", "none", `issues.${ev.action} is not handled in this version`);
@@ -161,9 +174,9 @@ export class Desk {
     const result: DeskResult = {
       event_id: ev.event_id, issue_number: n, mode: "noop",
       d: { D1_type: d1.type, D2_duplicate: d2.candidate?.number ?? null, D3_owner: d3.owner, D4_sensitivity: d4.sensitivity, D5_gate: "apply" },
-      policy_row: "none", decisions: [], steps: [], action_ids: [], proposal_ids: [], pending: [], notes: [], comment_body: null,
+      policy_row: "none", decisions: [], steps: [], action_ids: [], proposal_ids: [], pending: [], notes: [], comment_body: null, ledger: "recorded",
     };
-    const ctx: Ctx = { ev, n, view, ledger, d1, d2, d3, d4, rec, log, result, issueKey };
+    const ctx: Ctx = { ev, n, view, ledger, d1, d2, d3, d4, rec, log, result, issueKey, delayed: [], delayedDecisions: null, doneDraft: null };
 
     // the idempotency record is checked after the decisions and before anything else: a re-delivery writes nothing
     if (ledger.findByKey(this.doneKey(ev))) {
@@ -184,6 +197,7 @@ export class Desk {
 
     result.decisions = [...log.all()];
     await this.finish(ctx);
+    await this.settleLedger(ctx);
     return result;
   }
 
@@ -212,11 +226,45 @@ export class Desk {
     });
     ctx.log.append(d5);
     result.decisions = [...ctx.log.all()];
-    if (result.pending.length === 0) {
-      const key = this.doneKey(ev);
-      await this.commitDraft(ctx, { idempotency_key: key, summary: `processed event ${ev.event_id}`, changes: [{ entity: `event:${ev.event_id}`, after: { done: true, gate: result.d.D5_gate, at: ev.at } }, ...(result.mode === "triage" ? [{ entity: `triage:${n}`, after: { event_id: ev.event_id, at: ev.at } }] : [])], decision_ids: result.decisions.map((d) => d.id) });
+    const marker: Pick<ActionDraft, "idempotency_key" | "summary" | "changes" | "decision_ids"> = { idempotency_key: this.doneKey(ev), summary: `processed event ${ev.event_id}`, changes: [{ entity: `event:${ev.event_id}`, after: { done: true, gate: result.d.D5_gate, at: ev.at } }, ...(result.mode === "triage" ? [{ entity: `triage:${n}`, after: { event_id: ev.event_id, at: ev.at } }] : [])], decision_ids: result.decisions.map((d) => d.id) };
+    if (result.pending.length === 0) await this.commitDraft(ctx, marker);
+    else ctx.doneDraft = this.draftFor(ctx, marker); // not written while anything is pending; a delayed note carries it
+    try {
+      await this.store.appendDecisions(n, [...ctx.log.all()]);
+    } catch {
+      ctx.delayedDecisions = [...ctx.log.all()]; // the branch refused: the decisions travel with the delayed note
     }
-    await this.store.appendDecisions(n, [...ctx.log.all()]);
+  }
+
+  /**
+   * Says what became of the record of this event. When the ledger branch would not take even the pending list, the unwritten
+   * records are put into a comment of the desk on the issue (only ids, never the report) and the next hourly run writes them.
+   * A sensitive issue gets no public comment about this, so there the record is reported as lost and the job fails: that is
+   * the only place left where a maintainer will see it.
+   */
+  private async settleLedger(ctx: Ctx): Promise<void> {
+    const { result, n, ev } = ctx;
+    if (ctx.delayed.length === 0 && ctx.delayedDecisions === null) {
+      result.ledger = result.pending.length > 0 ? "pending" : "recorded";
+      return;
+    }
+    if (ctx.d4.sensitivity !== "public_ok") {
+      result.ledger = "lost";
+      result.notes.push("the ledger branch refused the record of this event and the issue is sensitive, so no public note was left; the run is reported as failed");
+      return;
+    }
+    const payload: DelayedPayload = { v: 1, issue: n, event_id: ev.event_id, items: ctx.delayed, decisions: ctx.delayedDecisions ?? [], done: ctx.doneDraft };
+    const line = encodeDelayed(payload);
+    if (!line) {
+      result.ledger = "lost";
+      result.notes.push("the unwritten record is too large to keep in a note; the run is reported as failed");
+      return;
+    }
+    const key = `${ctx.issueKey}|${ev.event_id}|ledger-delayed`;
+    const marker = markerFor(shortHash(key, 12));
+    const out = await runEffect(this.port, { op: "comment", issue: n, body: delayedLedgerComment(line, marker), marker });
+    result.ledger = out.status === "pending" ? "lost" : "delayed";
+    result.notes.push(out.status === "pending" ? `could not leave a note either: ${out.reason}; the run is reported as failed` : "the ledger branch refused the record; it is kept in a note on the issue and the next hourly run writes it");
   }
 
   // =================================================================== ledger helpers
@@ -224,11 +272,15 @@ export class Desk {
     return actionIdFor(key, "action", `act-${n}-`);
   }
 
-  private async commitDraft(ctx: Ctx, d: Pick<ActionDraft, "idempotency_key" | "summary" | "changes" | "decision_ids">, effect: Effect | null = null, detail: Record<string, Json> = {}): Promise<{ status: "committed" | "duplicate" | "pending" | "conflict"; action_id: string }> {
-    const draft: ActionDraft = {
+  private draftFor(ctx: Ctx, d: Pick<ActionDraft, "idempotency_key" | "summary" | "changes" | "decision_ids">, detail: Record<string, Json> = {}): ActionDraft {
+    return {
       ...d, changes: d.changes.map((c) => ({ entity: c.entity, after: fill(c.after, detail) })),
       actor: "issuedesk", source: { message_id: ctx.ev.event_id, quote: "" }, at: ctx.ev.at, id_prefix: `act-${ctx.n}-`,
     };
+  }
+
+  private async commitDraft(ctx: Ctx, d: Pick<ActionDraft, "idempotency_key" | "summary" | "changes" | "decision_ids">, effect: Effect | null = null, detail: Record<string, Json> = {}): Promise<{ status: "committed" | "duplicate" | "pending" | "conflict"; action_id: string }> {
+    const draft = this.draftFor(ctx, d, detail);
     const res = await ctx.ledger.commit(draft);
     const id = this.actionIdForKey(ctx.n, d.idempotency_key);
     if (res.status === "pending") {
@@ -240,9 +292,14 @@ export class Desk {
   }
 
   private async savePending(ctx: Ctx, item: PendingItem): Promise<void> {
-    const items = await this.store.loadPending(ctx.n);
-    if (!items.some((i) => i.id === item.id)) items.push(item);
-    await this.store.savePending(ctx.n, items);
+    try {
+      const items = await this.store.loadPending(ctx.n);
+      if (!items.some((i) => i.id === item.id)) items.push(item);
+      await this.store.savePending(ctx.n, items);
+    } catch {
+      // the ledger branch would not take the pending list either: the item travels in a note on the issue (see settleLedger)
+      if (!ctx.delayed.some((i) => i.id === item.id)) ctx.delayed.push(item);
+    }
     ctx.result.pending.push(item.id);
   }
 
@@ -269,7 +326,13 @@ export class Desk {
       if (ok) done.push(item.id);
       else left.push(item);
     }
-    if (done.length > 0 || left.length !== items.length) await this.store.savePending(n, left);
+    if (done.length > 0 || left.length !== items.length) {
+      try {
+        await this.store.savePending(n, left);
+      } catch {
+        // the list on the branch keeps the finished items too; they are recognised as done by their idempotency keys next time
+      }
+    }
     return done;
   }
 
@@ -561,7 +624,7 @@ export class Desk {
   // =================================================================== schedule: SLA reminders
   /** Run on a timer. For each issue with a scheduled reminder: stop if a person answered, remind the owner, then escalate. */
   async runSchedule(at: string): Promise<{ issue: number; step: string }[]> {
-    const done: { issue: number; step: string }[] = [];
+    const done: { issue: number; step: string }[] = await this.foldDelayedNotes();
     for (const n of await this.store.knownIssues()) {
       await this.recoverPending(n); // the hourly run also finishes writes an earlier run could not confirm
       const ledger = await this.store.ledger(n);
@@ -605,6 +668,61 @@ export class Desk {
       }
     }
     return done;
+  }
+
+  // =================================================================== delayed records
+  /** How many open issues the hourly run reads comments of, looking for the desk's own delayed-record notes. */
+  static readonly NOTE_SCAN_LIMIT = 50;
+
+  /**
+   * Writes the records that an earlier run could not (see settleLedger). A note is believed only when the desk itself wrote it
+   * and only for the issue it sits on. The pending list is written first (that makes the record durable on the ledger branch),
+   * then the list is worked off, then the decisions and the completion marker, and only then is the note marked as done.
+   * Every step can be repeated: ids and idempotency keys keep a second pass from writing anything twice.
+   */
+  async foldDelayedNotes(): Promise<{ issue: number; step: string }[]> {
+    const out: { issue: number; step: string }[] = [];
+    let open: RawIssue[];
+    try {
+      open = (await this.port.listOpenIssues()).filter((i) => !i.pull_request).slice(0, Desk.NOTE_SCAN_LIMIT);
+    } catch {
+      return out; // GitHub cannot be read now; the next hourly run tries again
+    }
+    for (const issue of open) {
+      let comments: Awaited<ReturnType<GithubPort["listComments"]>>;
+      try {
+        comments = await this.port.listComments(issue.number);
+      } catch {
+        continue;
+      }
+      for (const c of comments) {
+        if (c.user !== this.botLogin) continue; // a copy written by a person is never believed
+        const payload = parseDelayed(c.body, issue.number);
+        if (!payload) continue;
+        try {
+          await this.foldOne(issue.number, payload, c.id);
+          out.push({ issue: issue.number, step: "ledger_caught_up" });
+        } catch {
+          // left as it is; the note stays on the issue and the next hourly run tries again
+        }
+      }
+    }
+    return out;
+  }
+
+  private async foldOne(n: number, p: DelayedPayload, commentId: string): Promise<void> {
+    const have = await this.store.loadPending(n);
+    const merged = [...have, ...p.items.filter((i) => !have.some((h) => h.id === i.id))];
+    if (merged.length !== have.length) await this.store.savePending(n, merged);
+    await this.recoverPending(n);
+    await this.store.appendDecisions(n, p.decisions);
+    if (p.done && (await this.store.loadPending(n)).length === 0) {
+      const ledger = await this.store.ledger(n);
+      const res = await ledger.commit(p.done);
+      if (res.status === "pending" || res.status === "conflict") throw new Error("the completion marker could not be written");
+    }
+    const out = await runEffect(this.port, { op: "edit_comment", issue: n, comment_id: commentId, body: caughtUpLedgerComment() });
+    if (out.status === "pending") throw new Error(out.reason);
   }
 
   // =================================================================== reading the trail

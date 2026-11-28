@@ -102,7 +102,7 @@ test("field: when the ledger branch keeps refusing, the run says so on the issue
   assert.match(text, new RegExp(`"entity":"event:${w.event.event_id}"`));
   // the action ids the triage comment printed are known to the ledger afterwards, so /desk undo and explain work
   const ids = [...new Set(botComments(sim, 7).flatMap((c) => c.body.match(/act-7-[0-9a-f]{8}/g) ?? []))];
-  assert.ok(ids.length >= 2, "the triage comment printed no action ids");
+  assert.ok(ids.length >= 1, "the triage comment printed no action ids"); // steps whose record is unconfirmed are not listed in it; only the comment's own id is
   const fresh = make();
   for (const id of ids) assert.ok(await fresh.explain(id), `${id} is printed on the issue but unknown to the ledger`);
   assert.match(botComments(sim, 7).find((c) => c.body.includes("issuedesk:ledger-caught-up"))?.body ?? "", /written|caught up/i);

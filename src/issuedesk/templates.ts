@@ -87,3 +87,17 @@ export function refusedUndoComment(actionId: string, reasons: string[], marker: 
 export function unknownIdComment(kind: "action" | "proposal", id: string, marker: string): string {
   return [`I could not find ${kind} \`${id}\` for this issue, so I changed nothing.`, marker].join("\n");
 }
+
+/** Posted when the desk's record could not be written to the ledger branch. It repeats nothing from the report; the hidden part carries only ids. */
+export function delayedLedgerComment(payloadLine: string, marker: string): string {
+  return [
+    "The issue desk did its work on this issue (see the actions listed above), but GitHub kept refusing the commit that writes the desk's own record to the `desk-ledger` branch, so the record is **delayed**.",
+    "The record is kept in this comment (its hidden part holds only ids) and the next hourly run writes it. Until then `/desk undo <action id>` and `issuedesk explain` may not know the action ids above. Nothing was dropped and nothing needs approval.",
+    payloadLine,
+    marker,
+  ].join("\n\n");
+}
+
+export function caughtUpLedgerComment(): string {
+  return ["The delayed record of the issue desk has now been written to the `desk-ledger` branch, so the action ids above are known to `/desk undo` and `issuedesk explain` again.", "<!-- issuedesk:ledger-caught-up -->"].join("\n\n");
+}

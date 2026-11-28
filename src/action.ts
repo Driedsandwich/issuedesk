@@ -25,9 +25,20 @@ export function toDeskEvent(name: string, p: Payload, now: string): DeskEvent | 
   return null;
 }
 
+/**
+ * How a run ends. The job fails (1) only when something is lost: the desk's own record could not be put anywhere durable,
+ * or an unexpected error stopped the run. A record that is pending on the ledger branch, or delayed in a note on the issue
+ * for the next hourly run, is a success with a warning: the work on the issue is done and nothing will be forgotten.
+ * The rule is written down in docs/ACCOUNTABILITY.md ("When a run succeeds and when it fails").
+ */
+export function exitCodeFor(r: Pick<DeskResult, "ledger">): 0 | 1 {
+  return r.ledger === "lost" ? 1 : 0;
+}
+
 function summary(r: DeskResult): string {
   const rows = r.steps.map((s) => `| ${s.id} | ${s.gate} | ${s.status} | ${s.action_id ?? ""} |`).join("\n");
-  return `### Issue Desk: #${r.issue_number} (${r.mode})\n\nD1 ${r.d.D1_type} | D2 ${r.d.D2_duplicate ?? "none"} | D3 ${r.d.D3_owner ?? "none"} | D4 ${r.d.D4_sensitivity} | **D5 ${r.d.D5_gate}** (${r.policy_row})\n\n| step | gate | status | action id |\n|---|---|---|---|\n${rows}\n`;
+  const ledger = r.ledger === "recorded" ? "" : `\n> Ledger: **${r.ledger}**. ${r.ledger === "pending" ? "Some writes wait in the pending list on the desk-ledger branch; the next event or hourly run finishes them." : r.ledger === "delayed" ? "The desk-ledger branch refused the record; it is kept in a note on the issue and the next hourly run writes it." : "The record of this event could not be put anywhere durable. This job is marked failed so that a maintainer looks."}\n`;
+  return `### Issue Desk: #${r.issue_number} (${r.mode})\n${ledger}\nD1 ${r.d.D1_type} | D2 ${r.d.D2_duplicate ?? "none"} | D3 ${r.d.D3_owner ?? "none"} | D4 ${r.d.D4_sensitivity} | **D5 ${r.d.D5_gate}** (${r.policy_row})\n\n| step | gate | status | action id |\n|---|---|---|---|\n${rows}\n`;
 }
 
 async function main(): Promise<void> {
@@ -44,7 +55,7 @@ async function main(): Promise<void> {
   let text: string;
   if (name === "schedule" || name === "workflow_dispatch") {
     const did = await desk.runSchedule(now);
-    text = `### Issue Desk: scheduled run\n\n${did.length === 0 ? "No reminder was due." : did.map((d) => `- #${d.issue}: ${d.step}`).join("\n")}\n`;
+    text = `### Issue Desk: scheduled run\n\n${did.length === 0 ? "Nothing was due." : did.map((d) => `- #${d.issue}: ${d.step}`).join("\n")}\n`;
   } else {
     if (!path) throw new Error("GITHUB_EVENT_PATH is not set");
     const ev = toDeskEvent(name, JSON.parse(readFileSync(path, "utf8")) as Payload, now);
@@ -54,7 +65,9 @@ async function main(): Promise<void> {
     }
     const result = await desk.handle(ev);
     text = summary(result);
-    if (result.pending.length > 0) process.exitCode = 0; // pending writes are kept in the ledger branch and retried; the job is not failed
+    if (result.ledger === "delayed" || result.ledger === "pending") console.log(`::warning title=Issue Desk::#${result.issue_number}: the record is ${result.ledger}; it will be written later`);
+    if (result.ledger === "lost") console.log(`::error title=Issue Desk::#${result.issue_number}: the record of this event could not be stored anywhere`);
+    process.exitCode = exitCodeFor(result);
   }
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
