@@ -82,6 +82,11 @@ export interface GitHubBackendOptions {
   sleep?: (ms: number) => Promise<void>;
   /** A number in [0, 1) that spreads the waiting of writers that collided; replaceable for tests. */
   jitter?: () => number;
+  /**
+   * Shared by all backends of one process. After one commit gave up, the others try once more only (no long waits), so a
+   * branch that refuses everything costs seconds in total and not the whole retry budget per write.
+   */
+  breaker?: { open: boolean };
 }
 
 export class GitHubConflictError extends Error {
@@ -183,11 +188,15 @@ export class GitHubBackend implements LedgerBackend {
         this.o.timeoutMs,
         "GitHub PUT",
       );
-      if (res.ok) return;
+      if (res.ok) {
+        if (this.o.breaker) this.o.breaker.open = false;
+        return;
+      }
       if (res.status !== 409 && res.status !== 422) throw new Error(`GitHub PUT failed: ${res.status}`);
       // 409/422: the commit was refused, nothing was written, so making it again cannot double it
       const wait = Math.round(Math.min(GitHubBackend.MAX_WAIT_MS, GitHubBackend.BASE_WAIT_MS * 2 ** (attempt - 1)) * (0.5 + 0.5 * this.o.jitter()));
-      if (attempt > this.o.conflictRetries || Date.now() - started + wait > this.o.retryBudgetMs) {
+      if (attempt > (this.o.breaker?.open ? 1 : this.o.conflictRetries) || Date.now() - started + wait > this.o.retryBudgetMs) {
+        if (this.o.breaker) this.o.breaker.open = true;
         throw new GitHubConflictError(`GitHub rejected the commit (${res.status}); the file changed under us (gave up after ${attempt} attempt${attempt === 1 ? "" : "s"})`);
       }
       await this.o.sleep(wait);

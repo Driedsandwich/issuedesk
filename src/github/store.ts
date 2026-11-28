@@ -59,7 +59,8 @@ export async function ensureLedgerBranch(o: GitStoreOptions): Promise<"existed" 
 
 export function githubStore(o: GitStoreOptions): BackedStore {
   const branch = o.branch ?? LEDGER_BRANCH;
-  const be = (path: string) => new GitHubBackend({ repo: o.repo, token: o.token, path, branch, userAgent: "issuedesk", fetchImpl: o.fetchImpl, apiBase: o.apiBase, timeoutMs: o.timeoutMs, conflictRetries: o.conflictRetries, retryBudgetMs: o.retryBudgetMs, sleep: o.sleep, jitter: o.jitter });
+  const breaker = { open: false }; // one per store: once a commit has given up, the other writes of this run do not wait as long
+  const be = (path: string) => new GitHubBackend({ repo: o.repo, token: o.token, path, branch, userAgent: "issuedesk", fetchImpl: o.fetchImpl, apiBase: o.apiBase, timeoutMs: o.timeoutMs, conflictRetries: o.conflictRetries, retryBudgetMs: o.retryBudgetMs, sleep: o.sleep, jitter: o.jitter, breaker });
   const c = { repo: o.repo, token: o.token, apiBase: o.apiBase ?? "https://api.github.com", timeoutMs: o.timeoutMs ?? 10_000, fetchImpl: o.fetchImpl ?? fetch };
   return new BackedStore({
     ledgerBackend: (n) => be(`ledger/issue-${n}.jsonl`),

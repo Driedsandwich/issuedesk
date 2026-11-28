@@ -29,19 +29,19 @@ const ledgerState = (r: unknown): string | undefined => (r as { ledger?: string 
 // Backing off is shortened 25 times and the spread is a fixed sequence per run, so the test is quick and repeatable but
 // the writers still wait different times (writers that all wake at the same moment would collide for ever).
 let seeds = 0;
-const backoff = (): Record<string, unknown> => {
+const backoff = (shrink = 25): Record<string, unknown> => {
   let x = 7919 * ++seeds;
-  return { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, Math.ceil(ms / 25))), jitter: () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648) };
+  return { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, Math.ceil(ms / shrink))), jitter: () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648) };
 };
 
-function branchWorld(cases: ReplayCase[], config = FIXED) {
+function branchWorld(cases: ReplayCase[], config = FIXED, shrink = 25) {
   const sim = new SimGitHub();
   const worlds = cases.map((c) => buildWorld(c, config, OPEN, { sim }));
   const make = (): Desk =>
     new Desk({
       config,
       port: new RestGithub({ repo: sim.repo, token: "t", fetchImpl: sim.fetch }),
-      store: githubStore({ repo: sim.repo, token: "t", fetchImpl: sim.fetch, ...backoff() }),
+      store: githubStore({ repo: sim.repo, token: "t", fetchImpl: sim.fetch, ...backoff(shrink) }),
       botLogin: sim.botLogin,
     });
   return { sim, worlds, make };
@@ -81,13 +81,15 @@ const refuseLedgerOf = (sim: SimGitHub, n: number) => {
 const CRASH = opened(7, "Tokenizer crash on emoji", "ParseError: bad token (E_PARSE_707) in src/parser/lexer.py when the input has an emoji.");
 
 test("field: when the ledger branch keeps refusing, the run says so on the issue and the next hourly run writes the record", async () => {
-  const { sim, worlds, make } = branchWorld([CRASH]);
+  const { sim, worlds, make } = branchWorld([CRASH], FIXED, 1000);
   const w = worlds[0]!;
   await ensureLedgerBranch({ repo: sim.repo, token: "t", fetchImpl: sim.fetch });
   refuseLedgerOf(sim, 7);
   const r = await make().handle(w.event); // must not throw
   assert.equal(ledgerState(r), "delayed");
   assert.equal(fileOnBranch(sim, "ledger/issue-7.jsonl"), "", "the fake should have refused every write for this issue");
+  // a branch that refuses everything must not cost the whole retry budget for every single write (the job has 5 minutes)
+  assert.ok(sim.calls.filter((c) => c.status === 409).length <= 9 + 2 * 12, `${sim.calls.filter((c) => c.status === 409).length} refused commits were made`);
   const mark = botComments(sim, 7).find((c) => c.body.includes("<!-- issuedesk:ledger-delayed"));
   assert.ok(mark, "no honest note on the issue");
   assert.match(mark!.body, /record|ledger/i);
@@ -114,7 +116,7 @@ test("field: when the ledger branch keeps refusing, the run says so on the issue
 });
 
 test("field: a delayed-record note is only believed when the desk itself wrote it, for this issue", async () => {
-  const { sim, worlds, make } = branchWorld([CRASH, opened(8, "Plugin manifest question", "How do I register a plugin manifest?")]);
+  const { sim, worlds, make } = branchWorld([CRASH, opened(8, "Plugin manifest question", "How do I register a plugin manifest?")], FIXED, 1000);
   await ensureLedgerBranch({ repo: sim.repo, token: "t", fetchImpl: sim.fetch });
   refuseLedgerOf(sim, 7);
   await make().handle(worlds[0]!.event);
@@ -129,7 +131,7 @@ test("field: a delayed-record note is only believed when the desk itself wrote i
 
 test("field: a sensitive report gets no public note about the ledger; the run reports the record as lost so the job fails", async () => {
   const token = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789";
-  const { sim, worlds, make } = branchWorld([opened(9, "Sync fails", `Log: GITHUB_TOKEN=${token}\nerror 401`)]);
+  const { sim, worlds, make } = branchWorld([opened(9, "Sync fails", `Log: GITHUB_TOKEN=${token}\nerror 401`)], FIXED, 1000);
   await ensureLedgerBranch({ repo: sim.repo, token: "t", fetchImpl: sim.fetch });
   refuseLedgerOf(sim, 9);
   const r = await make().handle(worlds[0]!.event);
@@ -204,7 +206,7 @@ function commentEvent(w: { event: { at: string } }, n: number, actor: string, te
 }
 
 test("field: an approval whose ledger write is refused is kept in the pending list and finished later", async () => {
-  const { sim, worlds, make } = branchWorld([opened(50, "Spammy offer", "Hello"), opened(51, "Spam", "x")]);
+  const { sim, worlds, make } = branchWorld([opened(50, "Spammy offer", "Hello"), opened(51, "Spam", "x")], FIXED, 1000);
   await ensureLedgerBranch({ repo: sim.repo, token: "t", fetchImpl: sim.fetch });
   const prop = { id: "prop-50-aaaaaaaa", issue: 50, kind: "close_issue", effects: [{ op: "close", issue: 50 }], reason: "seeded", status: "pending", created_at: "2026-11-28T08:00:00.000Z" };
   const seed = { id: "act-50-seed0001", type: "action", idempotency_key: "seed:prop", summary: "proposal prop-50-aaaaaaaa", changes: [{ entity: "proposal:prop-50-aaaaaaaa", before: null, after: prop, version_before: 0, version_after: 1 }], decision_ids: [], actor: "issuedesk", source: null, at: "2026-11-28T08:00:00.000Z" };
@@ -221,7 +223,7 @@ test("field: an approval whose ledger write is refused is kept in the pending li
 });
 
 test("field: an undo whose ledger write is refused is kept in the pending list and finished later", async () => {
-  const { sim, worlds, make } = branchWorld([opened(60, "Tokenizer crash on emoji", "ParseError: bad token (E_PARSE_760) in src/parser/lexer.py.")]);
+  const { sim, worlds, make } = branchWorld([opened(60, "Tokenizer crash on emoji", "ParseError: bad token (E_PARSE_760) in src/parser/lexer.py.")], FIXED, 1000);
   const w = worlds[0]!;
   await ensureLedgerBranch({ repo: sim.repo, token: "t", fetchImpl: sim.fetch });
   sim.permissions.set("maint-alpha-demo", "write");
