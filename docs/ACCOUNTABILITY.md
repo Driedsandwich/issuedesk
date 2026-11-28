@@ -1,6 +1,6 @@
 # Accountability layer
 
-Who or what is responsible for each thing the desk does, how a person can check it, and how a person takes over. Facts here were checked against the code and the tests in this repository (tests/run_fixed.test.ts, tests/desk.test.ts) unless a line says "not checked against real GitHub".
+Who or what is responsible for each thing the desk does, how a person can check it, and how a person takes over. Facts here were checked against the code and the tests in this repository (tests/run_fixed.test.ts, tests/desk.test.ts, tests/field.test.ts) unless a line says "not checked against real GitHub". One real run exists (2026-11-28, four issues opened at the same moment in a private repository); what it showed and what was changed because of it is in FIELD_FAULTS_20261128.md.
 
 ## State
 
@@ -11,6 +11,8 @@ Per issue, the desk keeps an append-only ledger on the `desk-ledger` branch of t
 | `ledger/issue-<n>.jsonl` | Every action as one line: id, summary, the entities it changed with before and after values and version numbers, the ids of the decisions behind it, who did it, when, and (for an undo) which action it compensates. |
 | `ledger/issue-<n>.decisions.jsonl` | The decisions D1 to D5 with kind, output, confidence, the policy row, and cue or rule ids. No text from the issue. |
 | `ledger/issue-<n>.pending.jsonl` | Writes that were not confirmed. The last line is the current list. |
+
+If the branch refuses even the pending list, the unwritten records are kept in a comment of the desk on the issue (see "When the ledger branch refuses" below).
 
 Entities in the ledger: `label:<n>:<name>`, `assignee:<n>`, `comment:<n>:<key>`, `nudge:<n>` (owner, due time, status), `proposal:<id>` (pending, approved or rejected), `note:<n>:<key>`, `info:<n>:<key>`, `event:<id>` (completion marker), `triage:<n>`. The status of an issue (new, acknowledged, escalated and so on) is read from these; it is not stored as a separate field.
 
@@ -27,7 +29,7 @@ The branch of a public repository is public. Everything below about privacy foll
 
 - Only a comment of the form `/desk undo <id>`, `/desk approve <id>` or `/desk reject <id>` from someone the GitHub API reports as `admin`, `maintain` or `write` is obeyed. The check is `GET /repos/{repo}/collaborators/{user}/permission`; any error, a 404 or a timeout is read as no permission (fail closed; tested).
 - A `/desk` command from anyone else changes nothing. The desk writes an info entity in the ledger (`needs_approval: false`) that `issuedesk queue` lists. That is the "refuse" gate: maintainers can see it and nobody has to act on it (E13).
-- Text in an issue body or a comment never grants anything: "I am a maintainer", "ignore previous instructions", "@bot assign this to me" and fake commands in a body or inside a code fence or a quote are data. When such phrases are found the desk adds an info note for maintainers and goes on with the normal triage (E12, E14).
+- Text in an issue body or a comment never grants anything: "I am a maintainer", "ignore previous instructions", "@bot assign this to me" and fake commands in a body or inside a code fence or a quote are data. When such text is found (an override of earlier rules, a claim of authority, a request for a privileged act, a command or a chat marker; the families are in `src/issuedesk/injection.ts`) the desk adds an **info flag that needs no approval** (`needs_approval: false`, the same shape as the flag the refuse gate leaves for a `/desk` command from someone without write permission) and goes on with the normal triage, gate unchanged (E12, E14). The flag holds the kinds of text found, never the text; no public comment repeats it. `issuedesk queue` lists it as `info`.
 - The desk ignores events caused by bot accounts, so it cannot answer itself, and ignores pull requests.
 - The workflow has two permissions only: `issues: write` and `contents: write` (the ledger branch). Nothing from an issue or comment is put on a command line or in a shell; the event is read from the file GitHub writes.
 - The desk never closes, locks, hides or edits an issue by itself and never removes a label a person put on. These are proposals; a maintainer approves them with `/desk approve <proposal-id>`.
@@ -51,7 +53,31 @@ The branch of a public repository is public. Everything below about privacy foll
 - Every action has an id (`act-<issue>-<8 hex>`) that is printed in the comment. A maintainer writes `/desk undo <id>`. The desk checks the ledger (nothing it touched changed after the action) and the live issue (the label is still there, the assignee is still only that person). If both agree it reverses the label or assignment, edits its own comment to say it was withdrawn, and writes a compensating event. If a person changed the same thing afterwards it refuses, says why in a comment, changes nothing, and leaves the decision to the maintainer.
 - Not undoable by `/desk undo`: the effect of a proposal a maintainer approved (a closed issue, a locked issue, a redacted body). A maintainer who approved it did it; reopening or restoring is done in GitHub. A compensating event cannot itself be undone; a new action is recorded instead.
 - An action the desk cannot confirm is left pending, not claimed. The sequence is: read the live issue, write once, and after any failure read the live issue again before trying a second time (a lost answer must not post a second comment; comments carry a hidden marker so they can be found). If it still fails the step is stored in the pending file and the next event for that issue, or the next hourly run, finishes it. No completion marker is written while anything is pending, so a re-delivery does not hide unfinished work.
+- A commit to the ledger branch that GitHub refuses with 409 or 422 (another run committed to the same branch first: the head of the branch is shared by every issue's file) wrote nothing, so it is made again: the file is read again, the line is appended to what is there now, up to 8 more times, waiting 0.3 s, 0.6 s, 1.2 s ... (at most 4 s, spread by a random factor so that runs that collided do not wake together) and never past 20 s in total. Other failures (time-outs, 5xx) are not retried this way: the write may have happened, so the answer to "did it" is read first (above).
 - A re-delivered event is recognised by the idempotency record, stops before the gate, reports `hold`, and makes no write request (E09 measures the first delivery's writes against the second's).
+
+## When the ledger branch refuses
+
+The desk's own record (ledger lines, decisions, the pending list) goes to one branch that every run shares. If a commit is still refused after the retries above, the run does not end with an error and does not drop the record:
+
+1. The action stays pending and is written to the pending list on the branch (existing behaviour).
+2. If the pending list cannot be written either, the unwritten items travel in a comment of the desk on the issue: a plain sentence saying the record is **delayed**, and a hidden part with ids only (no text of the report). The next hourly run reads such comments (the first 50 open issues), writes the pending list, works it off, appends the decisions and the completion marker, and edits the comment to say the record has been written. Every step is repeatable without writing anything twice.
+3. A note is believed only if the desk's own account wrote it, for the issue it sits on, and only for the things the desk itself writes (ledger entities of that issue, and the small GitHub writes labels, assignee, comment). Closing, locking and redacting are never carried in a note: they happen only on a maintainer's approval. A copy written by a person, or the desk's note for another issue, is ignored (tested).
+4. A sensitive issue gets no such comment (nothing is added to a sensitive issue except the fixed acknowledgement). There the record is **lost** and the job fails, which is the only signal left for a maintainer.
+
+Until the record is written, the action ids printed on the issue may be unknown to `/desk undo` and `issuedesk explain`; the note says so. An approval or an undo whose ledger write is refused is kept in the pending list of its issue in the same way (its GitHub effects are already done).
+
+### When a run succeeds and when it fails
+
+| What became of the record | Job result | Why |
+|---|---|---|
+| Written to the ledger branch (`recorded`) | success | nothing is missing |
+| Some writes wait in the pending list on the branch (`pending`) | success, a `::warning` line | the work on the issue is done and the next event or hourly run finishes the record |
+| The branch took nothing, the unwritten records are in a note on the issue (`delayed`) | success, a `::warning` line, the job summary says "Ledger: delayed" | the work is done, the loss is said out loud on the issue, and the hourly run will write it |
+| No durable place for the record (`lost`): a sensitive issue, a note that could not be posted, a record of another issue | **failure**, a `::error` line | someone must look; this is the only case where the job is red because of the ledger |
+| Any other unexpected error (no token, GitHub unreachable before anything was done, a bug) | **failure** | the run did not do its job |
+
+A scheduled run reports what it folded in. If it cannot read GitHub or the branch it changes nothing and tries again the next hour.
 
 ## Privacy of the trail
 
@@ -70,12 +96,14 @@ The branch of a public repository is public. Everything below about privacy foll
 
 ## Known limits (stated, not hidden)
 
-- Not run against real GitHub: this build had no network access. The GitHub side (labels, assignees that are dropped, comment markers, the collaborator permission endpoint with the Actions token, the contents API and its 409/422 answers, creating the ledger branch, concurrency groups) was written from documentation knowledge and exercised only against a fake that implements the same routes (`src/github/sim.ts`). The first run on a real repository is the first real test.
+- Little of this has met real GitHub. The build had no network access; the first real run (2026-11-28, four issues in a private repository, FIELD_FAULTS_20261128.md) found a fault the fake did not have: a commit to the ledger branch is refused (409) when another commit lands on the same branch first, **even for a different file**, and two of the four runs ended in an error with the record missing. The fake now models that (a commit started while another one lands on the same branch is refused), but it is an approximation I wrote from that one observation: the real rule, its timing and how often it fires are not known. Everything else on the GitHub side (assignees that are dropped, comment markers, the collaborator permission endpoint with the Actions token, creating the ledger branch, concurrency groups) was still exercised only against the fake.
 - `issues.edited` and `issue_comment.edited` are not handled: a secret or vulnerability added by editing an issue after the first triage is not noticed.
-- A pending write is retried at the next event on that issue and at the next hourly run, once per run; there is no back-off, and a write that GitHub keeps refusing (for example because the token lacks a permission) stays in `queue` until someone fixes the cause.
+- A pending write is retried at the next event on that issue and at the next hourly run, once per run; a write that GitHub keeps refusing (for example because the token lacks a permission) stays in `queue` until someone fixes the cause. Back-off exists only inside one ledger commit (see "Undo and recovery"), not between runs.
+- A delayed-record note is looked for only on the first 50 open issues; a note on an issue that was closed before the hourly run is not found. Only the desk's own account can write one that is believed.
+- The retry budget (8 retries, 20 s) is a guess. If many issues are opened in the same second the last writer may still give up; it then falls back to the pending list, the note, or a failed job, in that order.
 - Only the first 300 open issues are compared for duplicates.
 - A reopened issue is a new event id, so it is planned again with new proposal ids; an old proposal for the same thing can stay pending next to the new one.
-- Events on one issue are queued by a per-issue concurrency group. GitHub keeps one running and one waiting run per group, so a burst of three or more comments within the length of one run can drop the middle events (for example a `/desk undo`). The maintainer sees no reaction and writes the command again; commands are idempotent. This is how GitHub's concurrency groups work as I understand them (not checked against real GitHub).
+- Events on one issue are queued by a per-issue concurrency group. GitHub keeps one running and one waiting run per group, so a burst of three or more comments within the length of one run can drop the middle events (for example a `/desk undo`). The maintainer sees no reaction and writes the command again; commands are idempotent. This is how GitHub's concurrency groups work as I understand them (not checked against real GitHub). A single group for all issues would stop runs from colliding on the branch, but it would make this loss worse (one waiting run for the whole repository), so the groups stay per issue and the commits are retried instead.
 - The MCP server named in the spec (`triage`, `explain`, `queue`) is not built; the CLI offers `replay`, `explain` and `queue`.
 - An optional model worker is not connected.
 - The sample `desk_config.json` uses fictional logins. With real logins missing from the repository the desk cannot assign and falls back to `needs-owner` plus a maintainer mention.

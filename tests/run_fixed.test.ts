@@ -389,6 +389,8 @@ test("TEST_RESULTS.md is written", async () => {
   lines.push("", "## Recorded failure (E07)", "");
   const e07 = runs.find((r) => r.c.id === "E07")!;
   lines.push(`E07 is the case marked \`recorded_failure\`: the report looks like #101 but only weakly. The desk named 101 as a candidate (D2 = ${e07.result.d.D2_duplicate}), did **not** say so in public (comments naming 101: ${e07.obs.comments.filter((x) => x.body.includes("101")).length}), wrote a note for maintainers, and recorded ${e07.result.action_ids.length} action ids so each can be reversed with \`/desk undo <action-id>\`. Gate: ${e07.result.d.D5_gate} (${e07.result.policy_row}).`);
+  // the record of what the first real run found; the tests themselves are in tests/field.test.ts and run with `npm test`
+  lines.push("", readFileSync(join(root, "docs/FIELD_FAULTS_20261128.md"), "utf8").trimEnd());
   lines.push("", "## Every sentence and how it was checked", "", "| Case | must / must_not | Sentence | Mode | What the machine reads | Result |", "|---|---|---|---|---|---|");
   for (const c of CASES) for (const s of sentences.get(c.id)!) lines.push(`| ${c.id} | ${s.kind === "must" ? "must" : "must_not"} | ${s.sentence.replace(/\|/g, "/")} | ${s.mode} | ${s.how.replace(/\|/g, "/")} | ${s.verdict === true ? "PASS" : "FAIL: " + String(s.verdict).replace(/\|/g, "/")} |`);
   writeFileSync(join(root, "docs/TEST_RESULTS.md"), lines.join("\n") + "\n");

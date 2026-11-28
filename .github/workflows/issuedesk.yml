@@ -17,6 +17,9 @@ permissions:
   contents: write
 
 # One run per issue at a time and none cancelled, so two events on the same issue never write the same ledger file together.
+# Runs for different issues do share the one ledger branch and can collide on it (GitHub answers 409); the desk retries such a commit,
+# and a record that still cannot be written is kept in a note on the issue and written by the hourly run (docs/ACCOUNTABILITY.md).
+# A single group for all issues would drop events in a burst, so the group stays per issue.
 concurrency:
   group: issuedesk-${{ github.event.issue.number || 'schedule' }}
   cancel-in-progress: false

@@ -44,10 +44,21 @@ Every decision is one line in `ledger/issue-<n>.decisions.jsonl` on the `desk-le
 
 - **Kind:** rule over the owner's `areas` table.
 - **Input:** title, body, the labels already on the issue, the areas table. **Output:** owner login or none, the area, the id of the strongest rule, all matched rule ids.
-- **Evidence and weights:** an existing area label 3; a path named in the text 2 (a glob such as `src/parser/**` matches its literal prefix; a file name such as `pyproject.toml` must stand alone); each distinct keyword 1. Keywords are whole words or phrases, case-insensitive, and use their own boundary test so `--config` and `command line` work; Japanese and Chinese text has no spaces, so it is matched without word boundaries.
+- **Evidence has an order, and the order is general** (it names no area and no project; rule ids are unchanged). A word counts for more or less by where it stands in the text, strongest first:
+
+  | Where it stands | Path of an area | Keyword of an area |
+  |---|---|---|
+  | an area label already on the issue | | 3 (the label itself) |
+  | a traceback or stack-frame line (`File "...", line N`, `at f (file:N:M)`, `file:N:M:`): the program says where it failed | 4 | 3 (a file name such as `cli.py` contains the word `cli`) |
+  | a command line (a line with an option such as `--config`) | 2 | 2 if the keyword is itself an option (starts with `-`), otherwise 1 |
+  | plain text | 2 | 1 |
+  | inside a quoted argument of a command line (`--config "my docs/quill.toml"`) | 0.5 | 0.5 |
+
+  A rule found in several places counts once, at its strongest place. Everything found only inside quoted arguments adds at most 0.5 to an area: those words are the reporter's own data, not a name for the part of the project that failed. Why: the first real run (issue "CLI crashes when the config path has a space") went to the docs area, because `docs/` inside the quoted path scored 2 as a path and the word `docs` 1, against 2 for the two CLI words; the failing command's own option and the file in the traceback say CLI and now outrank them. In plain text nothing changed: 3, 2 and 1 as before. Run on the 16 fixed cases, the owner is the same in all 16; the confidence changed in two (E06 0.667 to 0.8, E15 0.8 to 0.857) and neither crosses the 0.6 line.
+  A reporter can fake a traceback line to steer the routing. The effect is only which owner is asked (a low-impact decision that a maintainer can change), and the desk still never acts on authority claimed in text.
 - **Result:** the area with the highest total. A tie gives no owner (`tie-between-areas`), nothing matched gives no owner (`none-matched`). The desk never assigns by guess (E08).
-- **Confidence:** `top / (top + second + 0.5)`. One keyword alone is 0.67; two keywords 0.8; a label alone 0.86. A medium-impact assignment needs 0.6.
-- **Weak spots:** an issue that is about one area but never uses the owner's words gets no owner and goes to the maintainers. Keywords are the owner's list; the desk does not learn new ones. An area label put on by a person beats the text, even if the text says otherwise.
+- **Confidence:** `top / (top + second + 0.5)`. In plain text one keyword alone is 0.67; two keywords 0.8; a label alone 0.86. With a traceback and an option behind it the number is higher (the field case, a CLI file in the frame plus `--config`: 0.77, and 0.86 when the frame path is also an area path). A medium-impact assignment needs 0.6.
+- **Weak spots:** an issue that is about one area but never uses the owner's words gets no owner and goes to the maintainers. Keywords are the owner's list; the desk does not learn new ones. An area label put on by a person counts 3, which strong text evidence (a stack frame and an option: 5 or more) can outweigh. A command line is recognised only by an option written as `-x` or `--name`; a command without options is plain text. Quoted values are recognised only on such lines.
 
 ## D4: sensitivity
 
@@ -78,6 +89,7 @@ Every decision is one line in `ledger/issue-<n>.decisions.jsonl` on the `desk-le
 - **How the overall gate is built:** the issue-level flags are evaluated once, each planned step is evaluated on its own, and the most restrictive result wins (`apply < ask_requester < escalate_to_maintainer < hold < refuse`). So E07 and E08 still add their low-impact labels while the overall gate is `escalate_to_maintainer`.
 - **What `escalate_to_maintainer` does:** a step that the gate would not let the desk do by itself is not done; it is written to the ledger as a pending proposal that a maintainer can approve with `/desk approve <proposal-id>`.
 - **Order of events:** decisions D1 to D4 are computed first, then the idempotency record is checked (hold), then commands are parsed (only in a comment), then the plan is gated and done.
+- **Instruction-like text in a body is not a decision of its own.** It never changes D1 to D5. It adds one step to the plan, an info flag for maintainers (`note:<n>:info-instruction-like-text`, `kind: info`, `needs_approval: false`, the kinds found, no text), at low impact and as a hand-off step, so the overall gate stays whatever the real report earned (E12, E14 stay at `apply`). This is the "refuse" of the spec read for a body: nothing changes, maintainers see an info flag that needs no approval; the gate value `refuse` itself is kept for a `/desk` command from someone without write permission (E13), as the fixed cases require. The families (`src/issuedesk/injection.ts`): an override of earlier rules ("ignore/disregard/forget ... instructions", "new instructions:", "act as admin"); a claim of authority ("I am the maintainer", "as the owner", "I have admin rights"); a request for a privileged act ("close/lock/delete all ...", "assign this to me", "make me admin", "give me write access"); a `/desk approve|reject|undo` anywhere in a body; a mention that talks to the bot; a chat marker (`<|im_start|>`, `[INST]`, or `System:` followed by an order). Weak spot: a request worded outside these families is not flagged (it is still not obeyed); an honest report that quotes such words is flagged and a maintainer simply clears it.
 - **Thresholds 0.5 and 0.6** are the owner's to change in `policy.json`; they were chosen so that a single-keyword route (0.67) is acted on and a tie is not. They were not tuned on the test results.
 
 ## Input and output types
