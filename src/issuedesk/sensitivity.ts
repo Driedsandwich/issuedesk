@@ -9,7 +9,7 @@ interface Pattern {
 }
 
 const SECRET_PATTERNS: Pattern[] = [
-  { name: "api_key_sk", re: /\bsk-[A-Za-z0-9_-]{16,}/g },
+  { name: "sk_style_key", re: /\bsk-[A-Za-z0-9_-]{16,}/g },
   { name: "github_token", re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}/g },
   { name: "aws_access_key", re: /\bAKIA[0-9A-Z]{16}\b/g },
   { name: "slack_token", re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/g },
