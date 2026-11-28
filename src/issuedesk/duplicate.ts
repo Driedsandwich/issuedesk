@@ -3,6 +3,7 @@
 //  - word overlap (idf-weighted cosine, title counts double) is weaker and only ever reaches a maintainer's note.
 // Two issues that name DIFFERENT error codes are never duplicates (veto). The issue is never compared with itself.
 // Confidence is the margin between the best and the second candidate, not the score alone.
+import { shortHash } from "../core";
 import { round3, tokens } from "./text";
 import type { Decision2, DuplicateCandidate } from "./types";
 
@@ -87,10 +88,10 @@ export function findDuplicate(me: OpenIssue, open: OpenIssue[]): Decision2 {
       continue;
     }
     if (sharedCode || sharedLine) {
-      // the signature is a code or an error line from the two issues' own public text; it is only shown when D4 allows
-      scored.push({ c: { number: o.number, score: round3(0.85 + 0.15 * cos), signature: sharedCode ?? sharedLine, kind: "signature" }, cos });
+            // an error line is requester text: it is compared, but only a fingerprint of it is ever kept or shown
+      scored.push({ c: { number: o.number, score: round3(0.85 + 0.15 * cos), signature: sharedCode ?? "line-" + shortHash(sharedLine!, 8), signature_kind: sharedCode ? "code" : "line", kind: "signature" }, cos });
     } else {
-      scored.push({ c: { number: o.number, score: round3(Math.min(1, cos + (hinted ? HINT_BONUS : 0))), signature: null, kind: "similarity" }, cos });
+      scored.push({ c: { number: o.number, score: round3(Math.min(1, cos + (hinted ? HINT_BONUS : 0))), signature: null, signature_kind: null, kind: "similarity" }, cos });
     }
   }
   scored.sort((a, b) => b.c.score - a.c.score);

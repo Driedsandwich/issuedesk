@@ -74,6 +74,8 @@ The branch of a public repository is public. Everything below about privacy foll
 - `issues.edited` and `issue_comment.edited` are not handled: a secret or vulnerability added by editing an issue after the first triage is not noticed.
 - A pending write is retried at the next event on that issue and at the next hourly run, once per run; there is no back-off, and a write that GitHub keeps refusing (for example because the token lacks a permission) stays in `queue` until someone fixes the cause.
 - Only the first 300 open issues are compared for duplicates.
+- A reopened issue is a new event id, so it is planned again with new proposal ids; an old proposal for the same thing can stay pending next to the new one.
+- Events on one issue are queued by a per-issue concurrency group. GitHub keeps one running and one waiting run per group, so a burst of three or more comments within the length of one run can drop the middle events (for example a `/desk undo`). The maintainer sees no reaction and writes the command again; commands are idempotent. This is how GitHub's concurrency groups work as I understand them (not checked against real GitHub).
 - The MCP server named in the spec (`triage`, `explain`, `queue`) is not built; the CLI offers `replay`, `explain` and `queue`.
 - An optional model worker is not connected.
 - The sample `desk_config.json` uses fictional logins. With real logins missing from the repository the desk cannot assign and falls back to `needs-owner` plus a maintainer mention.

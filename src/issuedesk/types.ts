@@ -82,7 +82,9 @@ export interface Decision4 {
 export interface DuplicateCandidate {
   number: number;
   score: number;
-  signature: string | null; // the shared error signature, if any (taken from public text only when the issue is public_ok)
+  /** An error code (E_NAME_123 form, safe to show) or, for a shared error line, only a short fingerprint of the line. */
+  signature: string | null;
+  signature_kind: "code" | "line" | null;
   kind: "signature" | "similarity";
 }
 

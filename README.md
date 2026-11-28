@@ -17,7 +17,7 @@ Status: stage 1 built (28 Nov 2026). Read `docs/SPEC.md` for the idea, `docs/TES
 
 ```
 npm install
-npm test                                  # type check, build, 51 tests (16 fixed cases + unseen inputs, failures, undo, SLA, ledger branch)
+npm test                                  # type check, build, then the fixed cases plus unseen inputs, failures, undo, SLA and the ledger branch
 node dist/cli.js replay tests/fixed/cases.json --case E05 --config tests/fixed/desk_config.json --open tests/fixed/open_issues.json
 ```
 

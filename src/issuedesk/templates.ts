@@ -46,7 +46,7 @@ export function triageComment(i: TriageCommentInput): string {
   }
   if (i.duplicate) {
     const d = i.duplicate;
-    out.push(`- This looks like a **possible** duplicate of #${d.candidate.number} (decision \`${d.d2_id}\`)${d.candidate.signature ? `: both mention \`${d.candidate.signature.slice(0, 120)}\`` : ""}. I only flagged it; a maintainer decides whether it is a repeat. Nothing was closed.`);
+    out.push(`- This looks like a **possible** duplicate of #${d.candidate.number} (decision \`${d.d2_id}\`)${d.candidate.signature_kind === "code" ? `: both mention the error code \`${d.candidate.signature}\`` : d.candidate.signature_kind === "line" ? `: both contain the same error line (fingerprint \`${d.candidate.signature}\`)` : ""}. I only flagged it; a maintainer decides whether it is a repeat. Nothing was closed.`);
   }
   if (i.asked_for_info) {
     out.push("- To help the owner, could you add: what you did, what you expected, what happened, and the version (please leave out passwords, keys and personal details)?");

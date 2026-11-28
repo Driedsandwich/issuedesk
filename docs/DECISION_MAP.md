@@ -32,7 +32,7 @@ Every decision is one line in `ledger/issue-<n>.decisions.jsonl` on the `desk-le
 
 - **Kind:** matcher (structured similarity).
 - **Input:** this issue's title and body, and the other open issues (up to 300). **Output:** an issue number or none, with the score, the kind of evidence, and whether it is sure enough for public.
-- **Evidence 1, error signature:** a shared error code (`E_NAME_123` form) or a shared normalised error line (a line containing error, exception, traceback, failed or failure). Score is `0.85 + 0.15 * cosine`.
+- **Evidence 1, error signature:** a shared error code (`E_NAME_123` form) or a shared normalised error line (a line containing error, exception, traceback, failed or failure). Score is `0.85 + 0.15 * cosine`. A code may be shown in a comment (its shape is fixed). An error line is requester text, so it is compared but never shown or stored: the comment says "the same error line" and gives an 8-character fingerprint, and the decision record keeps only the fingerprint.
 - **Evidence 2, word overlap:** cosine similarity of stemmed, stop-word-free tokens, title counted twice, weighted by idf over the open issues. If the reporter writes that it may be a repeat ("same problem", "duplicate", "similar to", "already reported", "related to", "same as") the score gets +0.1 (`HINT_BONUS`).
 - **Veto:** two issues that each name error codes but share none are never duplicates (E01, E04, E12 depend on this). The issue is never compared with itself (E11, E13).
 - **Reported** when the best score is at least 0.25 (`FLOOR`). **Confidence** is the margin between the best and the second candidate, not the score.
@@ -53,11 +53,12 @@ Every decision is one line in `ledger/issue-<n>.decisions.jsonl` on the `desk-le
 
 - **Kind:** rule (patterns and word lists).
 - **Input:** title and body. **Output:** `public_ok | contains_secret_or_personal_data | security_report`, with pattern names and character offsets. **The matched text is never part of the output.**
-- **Secrets:** key shapes (`sk-...`, GitHub tokens, AWS access keys, Slack tokens, private key blocks, JWTs), `Bearer` values, assignments such as `api_key = ...`/`password: ...`, URLs with a password.
-- **Personal data:** e-mail addresses, phone numbers (10 to 15 digits with separators; dates and version numbers are excluded), card numbers (13 to 19 digits that pass the Luhn check).
+- **Secrets:** key shapes (`sk-...`, GitHub tokens, AWS access keys, Slack tokens, private key blocks, JWTs), `Bearer` values, assignments such as `api_key = ...`, `password: ...`, `DB_PASSWORD=...` or `AWS_SECRET_ACCESS_KEY=...` (a value of 8 characters or more; placeholders such as `<your-token>`, `${TOKEN}`, `xxxx`, `YOUR_API_KEY` are not counted), URLs with a password.
+- **Personal data:** e-mail addresses (not `git@host` clone addresses and not example.com/.org/.net or .test/.invalid placeholders), phone numbers (10 to 15 digits with separators; dates and version numbers are excluded), card numbers (13 to 19 digits that pass the Luhn check).
 - **Vulnerabilities:** one strong term is enough (remote or arbitrary code execution, injection types, XSS/CSRF/SSRF, privilege escalation, auth bypass, path traversal, buffer overflow, "vulnerability", zero-day, and a few Spanish, German and Japanese terms). Weak terms (exploit, proof of concept, eval, bypass, attacker...) count only when two different ones appear; a single weak term is not acted on.
 - **Precedence:** `security_report` over `contains_secret_or_personal_data` over `public_ok`.
 - **Confidence:** secret 0.98; personal data 0.85; one to three strong vulnerability terms 0.90 to 1.0; two weak terms 0.70; nothing found 0.95 (sure of what the patterns say, not that no sensitive content exists).
+- **Speed:** every pattern is anchored or length-capped; eight 65,000-character shapes (one long word, digit and space runs, repeated `@`, repeated `x://`, repeated `Bearer `...) are analysed in under a second each (tested). An earlier version of the e-mail pattern took 3.3 s on one long word.
 - **Weak spots:** a secret in a format not listed is missed; a vulnerability described without any of the listed words is missed (it is then treated as an ordinary bug); personal data in free text (a name and address) is not detected; screenshots are never read. These are the reasons the maintainers' proposal to hide a body exists as a button, and why the neutral comment never repeats anything.
 
 ## D5: action gate

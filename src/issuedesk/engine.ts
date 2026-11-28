@@ -152,7 +152,7 @@ export class Desk {
       d3: makeDecision({ type: "D3_owner", kind: "rule", source_id: issueKey, facts: { rules: d3.rules, area: d3.area }, output: { owner: d3.owner, rule: d3.rule }, confidence: d3.confidence }),
       d2: makeDecision({
         type: "D2_duplicate", kind: "matcher", source_id: issueKey,
-        facts: { second_score: d2.second_score, vetoed: d2.vetoed, basis: d2.candidate?.kind ?? null, score: d2.candidate?.score ?? null, signature: pub ? (d2.candidate?.signature ?? null) : null, public_grade: d2.public_grade },
+        facts: { second_score: d2.second_score, vetoed: d2.vetoed, basis: d2.candidate?.kind ?? null, score: d2.candidate?.score ?? null, signature: pub ? (d2.candidate?.signature ?? null) : null, signature_kind: pub ? (d2.candidate?.signature_kind ?? null) : null, public_grade: d2.public_grade },
         output: { candidate: d2.candidate?.number ?? null }, confidence: d2.confidence,
       }),
     };

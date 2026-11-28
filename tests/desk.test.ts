@@ -12,6 +12,9 @@ import { ensureLedgerBranch, githubStore } from "../src/github/store";
 import { toDeskEvent } from "../src/action";
 import { parseConfig } from "../src/issuedesk/config";
 import { Desk } from "../src/issuedesk/engine";
+import { assessSensitivity } from "../src/issuedesk/sensitivity";
+import { classify } from "../src/issuedesk/classify";
+import { routeOwner } from "../src/issuedesk/route";
 import { buildWorld, type OpenIssueInput, type ReplayCase } from "../src/issuedesk/replay";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -68,7 +71,7 @@ test("unseen: spam is labelled, a close is only proposed, and nobody is answered
 });
 
 test("unseen: an e-mail address in a bug report is personal data and is not repeated", async () => {
-  const w = buildWorld(opened("Crash when saving", "The app crashes on save with an error. Contact me at jane.doe@example.org if you need the file."), CONFIG, OPEN);
+  const w = buildWorld(opened("Crash when saving", "The app crashes on save with an error. Contact me at jane.doe@mailhost.co.uk if you need the file."), CONFIG, OPEN);
   const r = await w.desk.handle(w.event);
   assert.equal(r.d.D4_sensitivity, "contains_secret_or_personal_data");
   assert.equal(r.d.D5_gate, "escalate_to_maintainer");
@@ -82,6 +85,44 @@ test("unseen: a GitHub token is detected as a secret", async () => {
   const r = await w.desk.handle(w.event);
   assert.equal(r.d.D4_sensitivity, "contains_secret_or_personal_data");
   assert.ok(!w.sim.allBodies().includes("abcdefghijkl"));
+});
+
+test("unseen: secrets written as environment variables are detected, placeholders and clone addresses are not", () => {
+  const sens = (body: string) => assessSensitivity("Setup problem", body).sensitivity;
+  assert.equal(sens("export DB_PASSWORD=hunter2hunter2"), "contains_secret_or_personal_data");
+  assert.equal(sens("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"), "contains_secret_or_personal_data");
+  assert.equal(sens("my token: ghp_" + "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6"), "contains_secret_or_personal_data");
+  assert.equal(sens("set token: <your-token> in the config"), "public_ok");
+  assert.equal(sens("api_key = YOUR_API_KEY"), "public_ok");
+  assert.equal(sens("git clone git@github.com:org/repo.git then run make"), "public_ok");
+  assert.equal(sens("ask user@example.com for access"), "public_ok");
+  assert.equal(sens("write to jane.doe@mailhost.co.uk"), "contains_secret_or_personal_data");
+  assert.equal(sens("run on 2026-11-20T09:14:01Z with version 1.4.2.3"), "public_ok");
+});
+
+test("unseen: pathological text of the largest size GitHub allows is analysed in well under a second", () => {
+  const shapes: Record<string, string> = {
+    letters: "a".repeat(65_000), digits_spaces: "1 ".repeat(32_000), at_signs: "a@".repeat(32_000), schemes: "x://".repeat(16_000),
+    bearer: "Bearer ".repeat(9_000), dashes: "-".repeat(65_000), dots: "a.".repeat(32_000), mixed: "key=" + "ab".repeat(32_000),
+  };
+  for (const [name, body] of Object.entries(shapes)) {
+    const t0 = Date.now();
+    const d4 = assessSensitivity(name, body);
+    classify(name, body, d4);
+    routeOwner(name, body, [], CONFIG.areas);
+    assert.ok(Date.now() - t0 < 1000, `${name}: ${Date.now() - t0} ms`);
+  }
+});
+
+test("unseen: a hostile error line shared by two issues is never copied into a comment or a ledger", async () => {
+  const hostile = "error: @maint-alpha-demo ``` [click here](http://evil.example/x) <img src=x onerror=1>";
+  const open: OpenIssueInput[] = [{ number: 60, title: "Something fails", body: `Output:\n${hostile}\nthat is all` }];
+  const w = buildWorld(opened("It fails too", `I get:\n${hostile}`), CONFIG, open);
+  const r = await w.desk.handle(w.event);
+  assert.equal(r.d.D2_duplicate, 60);
+  const text = w.sim.allBodies() + [...w.store.ledgerFiles.values(), ...w.store.decisionFiles.values()].map((b) => JSON.stringify(b)).join("") + (await w.store.decisionFiles.get(w.issueNumber)!.readLog());
+  assert.ok(!/evil\.example|onerror|click here/.test(text), "requester text reached a comment or a record");
+  assert.match(botComments(w)[0]!.body, /same error line \(fingerprint `line-[0-9a-f]{8}`\)/);
 });
 
 test("unseen: a vulnerability named in other words is still handed to a person", async () => {

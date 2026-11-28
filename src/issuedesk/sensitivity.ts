@@ -16,13 +16,15 @@ const SECRET_PATTERNS: Pattern[] = [
   { name: "private_key_block", re: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/g },
   { name: "jwt", re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g },
   { name: "bearer_token", re: /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/gi },
-  { name: "assigned_credential", re: /\b(?:api[_-]?key|secret|token|passwd|password|access[_-]?key)\b["']?\s*[:=]\s*["']?[^\s"',;]{8,}/gi },
-  { name: "url_with_password", re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]{4,}@/gi },
+  // env-style names count too (DB_PASSWORD, AWS_SECRET_ACCESS_KEY): only a letter or digit before the word rules it out, not an underscore
+  { name: "assigned_credential", re: /(?<![A-Za-z0-9])(?:api[_-]?key|secret|token|passwd|password|access[_-]?key|private[_-]?key)(?![A-Za-z0-9])["']?\s*[:=]\s*["']?[^\s"',;]{8,}/gi },
+  { name: "url_with_password", re: /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/:@]{1,64}:[^\s/@]{4,64}@/gi },
 ];
 
 const PERSONAL_PATTERNS: Pattern[] = [
-  { name: "email_address", re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g },
-  { name: "phone_number", re: /(?<![\d.])\+?\d[\d ().-]{8,}\d(?![\d.])/g },
+  // every pattern below is anchored (a lookbehind, a literal or a length cap) so that a 65,000-character run cannot make it slow
+  { name: "email_address", re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,24}/g },
+  { name: "phone_number", re: /(?<![\d.])\+?\d[\d ().-]{8,24}\d(?![\d.])/g },
   { name: "card_number", re: /\b(?:\d[ -]?){13,19}\b/g },
 ];
 
@@ -60,6 +62,14 @@ function scan(text: string, patterns: Pattern[]): Span[] {
         const digits = raw.replace(/\D/g, "");
         if (digits.length < 10 || digits.length > 15) continue;
         if (/^\d{4}-\d{2}-\d{2}/.test(raw) || /^\d+(?:\.\d+)+$/.test(raw)) continue; // dates and versions are not phone numbers
+      }
+      if (p.name === "email_address") {
+        // "git@github.com:org/repo.git" is a clone address, and example.* addresses are placeholders: neither is personal data
+        if (/^git@/i.test(raw) || /@(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|[a-z0-9-]+\.(?:test|invalid|localhost|example))$/i.test(raw)) continue;
+      }
+      if (p.name === "assigned_credential") {
+        const value = raw.replace(/^[^:=]*[:=]\s*["']?/, "");
+        if (/^(?:<.*>|\$\{?\w+\}?|\{\{.*\}\}|x{4,}|\*{4,}|your[-_]|example|changeme|placeholder|none|null|true|false)/i.test(value)) continue; // a placeholder, not a value
       }
       if (p.name === "card_number") {
         const digits = raw.replace(/\D/g, "");
