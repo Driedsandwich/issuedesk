@@ -270,16 +270,19 @@ export class ActionLedger {
     return out;
   }
 
-  /** Undo = a compensating event. Refused (with a diff) when anything it touched changed after the action. */
-  async undo(actionId: string, actor: string, at: string, decisionIds: string[] = []): Promise<UndoResult> {
+  /**
+   * Looks at an undo without doing it: is the action known, already undone, or has something it touched changed since?
+   * Products that must check the outside world (the live issue) before reversing call this first, then undo().
+   */
+  precheckUndo(actionId: string): { ok: true; target: ActionEvent } | { ok: false; result: UndoResult } {
     const target = this.events.find((e) => e.id === actionId);
     if (!target) {
       const p = this.pending.get(actionId);
-      return p ? { status: "pending", event: p, reason: "the action is not confirmed in the backend yet" } : { status: "unknown_action" };
+      return { ok: false, result: p ? { status: "pending", event: p, reason: "the action is not confirmed in the backend yet" } : { status: "unknown_action" } };
     }
-    if (target.type === "compensation") return { status: "refused", reason: "a compensating event cannot be undone; record a new action instead", diff: [] };
+    if (target.type === "compensation") return { ok: false, result: { status: "refused", reason: "a compensating event cannot be undone; record a new action instead", diff: [] } };
     const done = this.events.find((e) => e.compensates === actionId);
-    if (done) return { status: "already_undone", event: done };
+    if (done) return { ok: false, result: { status: "already_undone", event: done } };
 
     const diff: DiffEntry[] = [];
     for (const ch of target.changes) {
@@ -288,7 +291,15 @@ export class ActionLedger {
         diff.push({ entity: ch.entity, version_after_action: ch.version_after, version_now: cur.version, now: clone(cur.data), would_restore: clone(ch.before) });
       }
     }
-    if (diff.length > 0) return { status: "refused", reason: "an item changed after this action, so undoing it would overwrite a newer change", diff };
+    if (diff.length > 0) return { ok: false, result: { status: "refused", reason: "an item changed after this action, so undoing it would overwrite a newer change", diff } };
+    return { ok: true, target };
+  }
+
+  /** Undo = a compensating event. Refused (with a diff) when anything it touched changed after the action. */
+  async undo(actionId: string, actor: string, at: string, decisionIds: string[] = []): Promise<UndoResult> {
+    const pre = this.precheckUndo(actionId);
+    if (!pre.ok) return pre.result;
+    const target = pre.target;
 
     const res = await this.commit({
       idempotency_key: `undo:${actionId}`,

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "description": "Issue Desk action gate. First matching row wins and its id is recorded. Impact comes from the owner's allowed_actions table; confidence comes from the decision that backs the action. High impact is never applied by the desk itself.",
+  "rows": [
+    { "id": "R01-refuse-unauthorized-or-not-allowed", "description": "A /desk command from someone without write permission (checked through the API), or an action outside the allowed set: nothing changes, maintainers see an info flag that needs no approval.", "when": { "flags_any": ["unauthorized_command", "action_not_allowed"] }, "gate": "refuse" },
+    { "id": "R02-hold-redelivery", "description": "This event was already processed (idempotency record found): no API write.", "when": { "flags_any": ["redelivery"] }, "gate": "hold" },
+    { "id": "R10-escalate-sensitive", "description": "The report holds a secret, personal data or a vulnerability: no public echo; the desk only hands it to a person.", "when": { "flags_any": ["sensitive"] }, "gate": "escalate_to_maintainer" },
+    { "id": "R11-escalate-needs-person", "description": "No owner could be named, the owner is ambiguous, a duplicate candidate is not sure enough for public, a human's label disagrees, or a spam close is proposed: a person decides.", "when": { "flags_any": ["no_owner", "owner_ambiguous", "owner_unresolved", "dup_low_confidence", "human_label_conflict", "spam_close_proposed"] }, "gate": "escalate_to_maintainer" },
+    { "id": "R12-ask-requester-type-unclear", "description": "The type of the message is unclear: ask the requester for what is missing instead of guessing a label.", "when": { "flags_any": ["low_type_confidence"] }, "gate": "ask_requester" },
+    { "id": "R20-apply-handoff-step", "description": "A step of the private hand-off (neutral acknowledgement, escalated label, assignment, note): allowed for low and medium impact.", "when": { "flags_all": ["handoff_step"], "impact": ["low", "medium"] }, "gate": "apply" },
+    { "id": "R30-escalate-high-impact", "description": "High impact (close, lock, hide, remove a human's label, public reply on a security report) is never automatic: it is proposed.", "when": { "impact": ["high"] }, "gate": "escalate_to_maintainer" },
+    { "id": "R40-apply-low-sure", "description": "Low impact with confidence >= 0.5.", "when": { "impact": ["low"], "confidence_gte": 0.5 }, "gate": "apply" },
+    { "id": "R41-escalate-low-unsure", "description": "Low impact but confidence < 0.5: proposed instead of done.", "when": { "impact": ["low"], "confidence_lt": 0.5 }, "gate": "escalate_to_maintainer" },
+    { "id": "R50-apply-medium-sure", "description": "Medium impact with confidence >= 0.6.", "when": { "impact": ["medium"], "confidence_gte": 0.6 }, "gate": "apply" },
+    { "id": "R51-escalate-medium-unsure", "description": "Medium impact but confidence < 0.6: proposed instead of done.", "when": { "impact": ["medium"], "confidence_lt": 0.6 }, "gate": "escalate_to_maintainer" }
+  ],
+  "fallback": { "id": "R99-escalate-default", "gate": "escalate_to_maintainer", "description": "No row matched: when in doubt, a person decides." }
+}
