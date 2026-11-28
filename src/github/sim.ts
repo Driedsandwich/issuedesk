@@ -43,6 +43,8 @@ export class SimGitHub {
   botLogin = "github-actions[bot]";
   private nextCommentId = 9000;
   private shaCounter = 1;
+  /** How many commits each branch has taken. A commit that starts at one number and finds another when it lands lost a race. */
+  private heads = new Map<string, number>();
 
   constructor(readonly repo = "demo-org/demo-repo") {}
 
@@ -87,7 +89,23 @@ export class SimGitHub {
       rec.status = injected.status;
       return injected;
     }
+    // Like GitHub: every commit moves the head of the branch, whatever file it touches. A commit that was started
+    // while another one landed on the same branch is refused with 409, even when the two touch different files.
+    // Requests that never overlap (one run at a time) are never refused by this.
+    if (method === "PUT" && path.startsWith("/contents/")) {
+      const branch = (body as { branch?: string } | undefined)?.branch ?? "main";
+      const started = this.heads.get(branch) ?? 0;
+      await new Promise<void>((r) => setImmediate(r));
+      if ((this.heads.get(branch) ?? 0) !== started) {
+        rec.status = 409;
+        return this.json(409, { message: `${branch} is at a newer commit than the one this request was made against` });
+      }
+    }
     const res = this.route(method, path, url, body);
+    if (method === "PUT" && path.startsWith("/contents/") && res.status < 300) {
+      const branch = (body as { branch?: string } | undefined)?.branch ?? "main";
+      this.heads.set(branch, (this.heads.get(branch) ?? 0) + 1);
+    }
     rec.status = res.status;
     return res;
   };
