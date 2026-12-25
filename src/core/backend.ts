@@ -6,7 +6,7 @@
 //  - hasAction answers from the source of truth (the file, the repository), never from a local cache.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { withTimeout } from "./util";
+import { withDeadline } from "./util";
 
 export interface LedgerBackend {
   readonly name: string;
@@ -154,15 +154,17 @@ export class GitHubBackend implements LedgerBackend {
   }
 
   private async getFile(): Promise<{ text: string; sha: string } | null> {
-    const res = await withTimeout(
-      this.o.fetchImpl(`${this.url()}?ref=${encodeURIComponent(this.o.branch)}`, { headers: this.headers() }),
+    return withDeadline(
+      async (signal) => {
+        const res = await this.o.fetchImpl(`${this.url()}?ref=${encodeURIComponent(this.o.branch)}`, { headers: this.headers(), signal });
+        if (res.status === 404) return null;
+        if (!res.ok) throw new Error(`GitHub GET failed: ${res.status}`);
+        const body = (await res.json()) as { content: string; sha: string };
+        return { text: Buffer.from(body.content, "base64").toString("utf8"), sha: body.sha };
+      },
       this.o.timeoutMs,
       "GitHub GET",
     );
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`GitHub GET failed: ${res.status}`);
-    const body = (await res.json()) as { content: string; sha: string };
-    return { text: Buffer.from(body.content, "base64").toString("utf8"), sha: body.sha };
   }
 
   async readLog(): Promise<string> {
@@ -176,10 +178,11 @@ export class GitHubBackend implements LedgerBackend {
       // the text read now may already hold this very event (another run finished the same pending write first): then it is done
       if (_actionId && current && logHasAction(current.text, _actionId)) return;
       const next = (current?.text ?? "") + line + "\n";
-      const res = await withTimeout(
-        this.o.fetchImpl(this.url(), {
+      const res = await withDeadline(
+        (signal) => this.o.fetchImpl(this.url(), {
           method: "PUT",
           headers: { ...this.headers(), "Content-Type": "application/json" },
+          signal,
           body: JSON.stringify({
             message: commitMessage,
             content: Buffer.from(next, "utf8").toString("base64"),
