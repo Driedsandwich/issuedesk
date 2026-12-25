@@ -37,6 +37,20 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): 
   });
 }
 
+/**
+ * One time limit for a request and everything read from its answer. When it passes, the request is aborted,
+ * so an answer that stops halfway neither holds the caller nor keeps the connection open.
+ */
+export async function withDeadline<T>(run: (signal: AbortSignal) => Promise<T>, ms: number, label: string): Promise<T> {
+  const ctrl = new AbortController();
+  try {
+    return await withTimeout(run(ctrl.signal), ms, label);
+  } catch (err) {
+    if (err instanceof TimeoutError) ctrl.abort();
+    throw err;
+  }
+}
+
 export class TimeoutError extends Error {
   constructor(message: string) {
     super(message);

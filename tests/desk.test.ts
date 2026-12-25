@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 // Inputs the desk was not tuned on, hostile text, failures of GitHub and of the ledger, undo and approve, the SLA timer,
 // the GitHub-backed ledger branch, and the boundary between the shared core and this product.
 // Expectations here were written from the spec before the run; where one failed it is reported, not bent.
@@ -6,6 +8,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
+import { GitHubBackend } from "../src/core";
+import { GithubTransientError } from "../src/github/port";
 import { RestGithub } from "../src/github/rest";
 import { SimGitHub } from "../src/github/sim";
 import { ensureLedgerBranch, githubStore } from "../src/github/store";
@@ -458,3 +462,52 @@ test("core: nothing in src/core imports from this product", () => {
   }
 });
 
+
+// ---- time limits: a server that sends the headers and then stops must not hold the caller ----
+/** A loopback server that answers 200, sends the first bytes of a body and then nothing more. */
+async function stalledServer(): Promise<{ url: string; closed: () => Promise<boolean>; stop: () => void }> {
+  let gone!: () => void;
+  const hungUp = new Promise<void>((r) => (gone = r));
+  const server = createServer((req, res) => {
+    res.on("close", () => gone());
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write('{"');
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    closed: () => Promise.race([hungUp.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 1000))]),
+    stop: () => { server.closeAllConnections(); server.close(); },
+  };
+}
+
+test("the ledger read gives up, and hangs up, when the answer stops halfway", { timeout: 4000 }, async () => {
+  const s = await stalledServer();
+  try {
+    const gh = new GitHubBackend({ repo: "o/r", path: "ledger.jsonl", token: "test-not-a-secret", apiBase: s.url, timeoutMs: 200 });
+    await assert.rejects(gh.readLog(), /timed out after 200 ms/);
+    assert.equal(await s.closed(), true, "the connection was left open");
+  } finally {
+    s.stop();
+  }
+});
+
+test("a GitHub answer that stops halfway is a time-out, not an empty answer", { timeout: 4000 }, async () => {
+  const s = await stalledServer();
+  try {
+    const port = new RestGithub({ repo: "o/r", token: "t", apiBase: s.url, timeoutMs: 200 });
+    await assert.rejects(port.getIssue(1), (e: Error) => e instanceof GithubTransientError && /timed out after 200 ms/.test(e.message));
+    assert.equal(await s.closed(), true, "the connection was left open");
+  } finally {
+    s.stop();
+  }
+});
+
+test("looking for the ledger branch gives up when the answer stops halfway", { timeout: 4000 }, async () => {
+  const s = await stalledServer();
+  try {
+    await assert.rejects(ensureLedgerBranch({ repo: "o/r", token: "t", apiBase: s.url, timeoutMs: 200 }), /timed out after 200 ms/);
+  } finally {
+    s.stop();
+  }
+});

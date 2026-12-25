@@ -1,6 +1,6 @@
 // The ledger on a git branch of the same repository ("desk-ledger"): one file per issue, appended through the contents API.
 // The branch of a public repository is public, so nothing sensitive may be written to it (the desk never writes report text).
-import { GitHubBackend, withTimeout } from "../core";
+import { GitHubBackend, withDeadline } from "../core";
 import { BackedStore } from "../issuedesk/store";
 
 export interface GitStoreOptions {
@@ -21,22 +21,26 @@ export interface GitStoreOptions {
 export const LEDGER_BRANCH = "desk-ledger";
 
 async function api(o: Required<Pick<GitStoreOptions, "repo" | "token" | "apiBase" | "timeoutMs">> & { fetchImpl: typeof fetch }, method: string, path: string, body?: unknown): Promise<{ status: number; json: unknown }> {
-  const res = await withTimeout(
-    o.fetchImpl(`${o.apiBase}/repos/${o.repo}${path}`, {
-      method,
-      headers: { Authorization: `Bearer ${o.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "issuedesk", ...(body ? { "Content-Type": "application/json" } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    }),
+  const [status, text] = await withDeadline(
+    async (signal) => {
+      const res = await o.fetchImpl(`${o.apiBase}/repos/${o.repo}${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${o.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "issuedesk", ...(body ? { "Content-Type": "application/json" } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        signal,
+      });
+      return [res.status, method === "GET" ? await res.text() : ""] as const; // only what a GET answers is used
+    },
     o.timeoutMs,
     `GitHub ${method} ${path}`,
   );
   let json: unknown = null;
   try {
-    json = await res.json();
+    json = text ? JSON.parse(text) : null;
   } catch {
     json = null;
   }
-  return { status: res.status, json };
+  return { status, json };
 }
 
 /** The contents API cannot create a file on a branch that does not exist, so make the branch first (from the default branch). */

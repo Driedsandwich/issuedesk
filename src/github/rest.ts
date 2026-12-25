@@ -1,5 +1,5 @@
 // The REST client: fetch only, token and repository from environment variables, every request has a time limit.
-import { withTimeout } from "../core";
+import { withDeadline } from "../core";
 import { GithubHttpError, GithubTransientError, type GithubPort, type RawComment, type RawIssue } from "./port";
 
 export interface RestOptions {
@@ -62,30 +62,35 @@ export class RestGithub implements GithubPort {
   private async req(method: string, path: string, body?: unknown, okStatuses: number[] = []): Promise<{ status: number; json: unknown }> {
     const url = `${this.base}/repos/${this.repo}${path}`;
     let res: Response;
+    let text = "";
     try {
-      res = await withTimeout(
-        this.f(url, {
-          method,
-          headers: {
-            Authorization: `Bearer ${this.token}`,
-            Accept: "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "issuedesk",
-            ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-          },
-          body: body !== undefined ? JSON.stringify(body) : undefined,
-        }),
+      [res, text] = await withDeadline(
+        async (signal) => {
+          const r = await this.f(url, {
+            method,
+            headers: {
+              Authorization: `Bearer ${this.token}`,
+              Accept: "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "issuedesk",
+              ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+            },
+            body: body !== undefined ? JSON.stringify(body) : undefined,
+            signal,
+          });
+          return [r, r.ok ? await r.text() : ""] as const;
+        },
         this.timeoutMs,
         `GitHub ${method} ${path}`,
       );
     } catch (err) {
+      // no answer, or an answer that broke off: neither says whether GitHub did the work
       throw new GithubTransientError(err instanceof Error ? err.message : String(err));
     }
     if (res.status >= 500 || res.status === 429) throw new GithubTransientError(`GitHub answered ${res.status} for ${method} ${path}`);
     if (!res.ok && !okStatuses.includes(res.status)) throw new GithubHttpError(res.status, `GitHub answered ${res.status} for ${method} ${path}`);
     let json: unknown = null;
     try {
-      const text = await res.text();
       json = text ? JSON.parse(text) : null;
     } catch {
       json = null;
