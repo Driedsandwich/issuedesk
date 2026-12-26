@@ -32,3 +32,7 @@ node dist/cli.js queue --ledger-dir ./dry_ledger --config tests/fixed/desk_confi
 ## Install on a repository
 
 Copy `.github/workflows/issuedesk.yml`, `.github/desk_config.json`, `package.json`, `package-lock.json`, `scripts/`, `src/` and `tsconfig.json`. Edit `.github/desk_config.json`: areas, owners (real GitHub logins), labels, SLA hours, maintainers. The sample config uses fictional logins from the test set. The workflow needs `issues: write` and `contents: write` only; the ledger is committed to a branch called `desk-ledger`, which is public if the repository is public, and holds no text from issues.
+
+## License
+
+[MIT License](LICENSE).
