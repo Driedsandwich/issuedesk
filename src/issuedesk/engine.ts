@@ -34,7 +34,7 @@ export interface StepReport {
   summary: string;
   gate: Gate;
   policy_row: string;
-  status: "done" | "already" | "not_applied" | "pending" | "proposed" | "recorded" | "skipped" | "duplicate";
+  status: "done" | "already" | "not_applied" | "pending" | "failed" | "proposed" | "recorded" | "skipped" | "duplicate";
   action_id?: string;
   proposal_id?: string;
   reason?: string;
@@ -229,8 +229,11 @@ export class Desk {
     ctx.log.append(d5);
     result.decisions = [...ctx.log.all()];
     const marker: Pick<ActionDraft, "idempotency_key" | "summary" | "changes" | "decision_ids"> = { idempotency_key: this.doneKey(ev), summary: `processed event ${ev.event_id}`, changes: [{ entity: `event:${ev.event_id}`, after: { done: true, gate: result.d.D5_gate, at: ev.at } }, ...(result.mode === "triage" ? [{ entity: `triage:${n}`, after: { event_id: ev.event_id, at: ev.at } }] : [])], decision_ids: result.decisions.map((d) => d.id) };
-    if (result.pending.length === 0) await this.commitDraft(ctx, marker);
-    else ctx.doneDraft = this.draftFor(ctx, marker); // not written while anything is pending; a delayed note carries it
+    // Failed commands have no automatic retry. Leave the event open for the maintainer.
+    if (!result.steps.some((s) => s.status === "failed")) {
+      if (result.pending.length === 0) await this.commitDraft(ctx, marker);
+      else ctx.doneDraft = this.draftFor(ctx, marker); // not written while anything is pending; a delayed note carries it
+    }
     try {
       await this.store.appendDecisions(n, [...ctx.log.all()]);
     } catch {
@@ -321,17 +324,29 @@ export class Desk {
 
   /** At the start of every event for an issue: finish what an earlier run could not confirm (reading live state first). */
   async recoverPending(n: number): Promise<string[]> {
+    return (await this.retryPending(n)).done;
+  }
+
+  private async retryPending(n: number): Promise<{ done: string[]; left: PendingItem[] }> {
     const items = await this.store.loadPending(n);
-    if (items.length === 0) return [];
+    if (items.length === 0) return { done: [], left: [] };
     const ledger = await this.store.ledger(n);
     const left: PendingItem[] = [];
     const done: string[] = [];
     for (const item of items) {
+      // A delayed note may be read again. Never repeat a committed effect or mistake
+      // this run's unconfirmed ledger write for a durable record on the branch.
+      const known = ledger.findByKey(item.draft.idempotency_key);
+      if (known) {
+        if (known.committed) done.push(item.id);
+        else left.push(item);
+        continue;
+      }
       let detail: Record<string, Json> = {};
       let ok = true;
       if (item.effect) {
         const out = await runEffect(this.port, item.effect);
-        if (out.status === "pending") ok = false;
+        if (out.status === "pending" || out.status === "not_applied") ok = false;
         else detail = out.detail;
       }
       if (ok) {
@@ -349,7 +364,7 @@ export class Desk {
         // the list on the branch keeps the finished items too; they are recognised as done by their idempotency keys next time
       }
     }
-    return done;
+    return { done, left };
   }
 
   // =================================================================== triage
@@ -358,6 +373,7 @@ export class Desk {
     result.mode = "triage";
     const plan = planTriage({
       config: this.config, issue: ctx.view, d1, d2, d3, d4, ids: { d1: rec.d1.id, d2: rec.d2.id, d3: rec.d3.id, d4: rec.d4.id }, at: ev.at,
+      schedule_existing_owner: !ctx.ledger.get(`triage:${n}`).data && !ctx.ledger.get(`nudge:${n}`).data,
       injection: injectionSignals(`${ctx.view.title}\n${ctx.view.body}`),
     });
     const flags = [...plan.flags];
@@ -392,9 +408,10 @@ export class Desk {
       if (step.effect?.op === "assign") {
         if (r.status === "done" || r.status === "already" || r.status === "duplicate") ownerAssigned = step.effect.login;
         if (r.status === "not_applied") {
-          ownerNote = `I tried to assign ${step.effect.login} but GitHub did not accept it (${r.reason ?? "not assignable"}); I added needs-owner instead.`;
           flags.push("owner_unresolved");
-          if (this.config.labels.includes("needs-owner")) await run({ id: "add_label:needs-owner", summary: "add label needs-owner", allowed_name: "add_label", impact: "low", confidence: 1, flags: [], decision_ids: [rec.d3.id], effect: { op: "add_label", issue: n, label: "needs-owner" }, changes: [{ entity: `label:${n}:needs-owner`, after: { present: true, by: "bot" } }] });
+          const fallback = this.config.labels.includes("needs-owner") && await run({ id: "add_label:needs-owner", summary: "add label needs-owner", allowed_name: "add_label", impact: "low", confidence: 1, flags: [], decision_ids: [rec.d3.id], effect: { op: "add_label", issue: n, label: "needs-owner" }, changes: [{ entity: `label:${n}:needs-owner`, after: { present: true, by: "bot" } }] });
+          const added = fallback && (fallback.status === "done" || fallback.status === "duplicate");
+          ownerNote = `I tried to assign ${step.effect.login} but GitHub did not accept it (${r.reason ?? "not assignable"})${added ? "; I added needs-owner instead" : ""}.`;
         }
       }
       if (step.id.startsWith("add_label:duplicate-candidate") && (r.status === "done" || r.status === "duplicate" || r.status === "already")) dupDone = true;
@@ -583,8 +600,7 @@ export class Desk {
     for (const eff of effects) {
       const out = await runEffect(this.port, eff);
       if (out.status === "pending") {
-        result.pending.push(actionId);
-        result.steps.push({ id: `undo:${actionId}`, summary: "undo", gate: "hold", policy_row: "none", status: "pending", reason: out.reason });
+        result.steps.push({ id: `undo:${actionId}`, summary: "undo", gate: "hold", policy_row: "none", status: "failed", reason: out.reason });
         return { gate: "hold", policy_row: "none", description: out.reason };
       }
     }
@@ -618,9 +634,8 @@ export class Desk {
     if (verb === "approve") {
       for (const eff of p.effects) {
         const out = await runEffect(this.port, eff);
-        if (out.status === "pending") {
-          result.pending.push(propId);
-          result.steps.push({ id: `approve:${propId}`, summary: "approve", gate: "hold", policy_row: "none", status: "pending", reason: out.reason });
+        if (out.status === "pending" || out.status === "not_applied") {
+          result.steps.push({ id: `approve:${propId}`, summary: "approve", gate: "hold", policy_row: "none", status: "failed", reason: out.reason });
           return { gate: "hold", policy_row: "none", description: out.reason };
         }
       }
@@ -644,7 +659,8 @@ export class Desk {
   async runSchedule(at: string): Promise<{ issue: number; step: string }[]> {
     const done: { issue: number; step: string }[] = await this.foldDelayedNotes();
     for (const n of await this.store.knownIssues()) {
-      await this.recoverPending(n); // the hourly run also finishes writes an earlier run could not confirm
+      const { left } = await this.retryPending(n);
+      if (left.length && !done.some((d) => d.issue === n && d.step === "ledger_pending")) done.push({ issue: n, step: "write_pending" });
       const ledger = await this.store.ledger(n);
       const nz = ledger.get(`nudge:${n}`);
       const s = nz.data as { owner: string; due_at: string; escalate_at: string; created_at: string; status: string } | null;
@@ -671,7 +687,10 @@ export class Desk {
         const key = `schedule|${n}|nudge|${s.created_at}`;
         const marker = markerFor(shortHash(key, 12));
         const out = await runEffect(this.port, { op: "comment", issue: n, body: nudgeComment(s.owner, this.config.sla_hours.nudge_owner_after, marker), marker });
-        if (out.status === "pending") continue;
+        if (out.status === "pending") {
+          done.push({ issue: n, step: "reminder_pending" });
+          continue;
+        }
         await ledger.commit(mk("reminded"));
         done.push({ issue: n, step: "reminded" });
       } else if (s.status === "reminded" && now >= new Date(s.escalate_at).getTime()) {
@@ -680,7 +699,10 @@ export class Desk {
         const hs = this.config.maintainers.map((m) => m.login);
         const a = await runEffect(this.port, { op: "add_label", issue: n, label: "escalated" });
         const b = await runEffect(this.port, { op: "comment", issue: n, body: escalationComment(hs, s.owner, this.config.sla_hours.owner_acknowledge, marker), marker });
-        if (a.status === "pending" || b.status === "pending") continue;
+        if (a.status === "pending" || b.status === "pending") {
+          done.push({ issue: n, step: "escalation_pending" });
+          continue;
+        }
         await ledger.commit(mk("escalated"));
         done.push({ issue: n, step: "escalated" });
       }
@@ -722,6 +744,7 @@ export class Desk {
           out.push({ issue: issue.number, step: "ledger_caught_up" });
         } catch {
           // left as it is; the note stays on the issue and the next hourly run tries again
+          out.push({ issue: issue.number, step: "ledger_pending" });
         }
       }
     }

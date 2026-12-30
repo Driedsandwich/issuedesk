@@ -24,7 +24,8 @@ function fileStore(dir: string): BackedStore {
     pendingBackend: (n) => new FileBackend(join(dir, `issue-${n}.pending.jsonl`)),
     list: async () => {
       try {
-        return readdirSync(dir).map((f) => /^issue-(\d+)\.jsonl$/.exec(f)).filter((m): m is RegExpExecArray => !!m).map((m) => Number(m[1])).sort((a, b) => a - b);
+        const nums = readdirSync(dir).map((f) => /^issue-(\d+)\.(?:pending\.)?jsonl$/.exec(f)).filter((m): m is RegExpExecArray => !!m).map((m) => Number(m[1]));
+        return [...new Set(nums)].sort((a, b) => a - b);
       } catch {
         return [];
       }
@@ -81,7 +82,7 @@ async function main(): Promise<void> {
       mkdirSync(save, { recursive: true });
       for (const [n, b] of w.store.ledgerFiles) writeFileSync(join(save, `issue-${n}.jsonl`), await b.readLog());
       for (const [n, b] of w.store.decisionFiles) writeFileSync(join(save, `issue-${n}.decisions.jsonl`), await b.readLog());
-      console.log(`\nLedger of this dry run saved in ${save}. Try: issuedesk explain <action-id> --ledger-dir ${save}`);
+      if (!rest.includes("--json")) console.log(`\nLedger of this dry run saved in ${save}. Try: issuedesk explain <action-id> --ledger-dir ${save}`);
     }
     return;
   }

@@ -5,7 +5,9 @@ import type { AddressInfo } from "node:net";
 // Expectations here were written from the spec before the run; where one failed it is reported, not bent.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { GitHubBackend } from "../src/core";
@@ -13,7 +15,7 @@ import { GithubTransientError } from "../src/github/port";
 import { RestGithub } from "../src/github/rest";
 import { SimGitHub } from "../src/github/sim";
 import { ensureLedgerBranch, githubStore } from "../src/github/store";
-import { toDeskEvent } from "../src/action";
+import { exitCodeFor, toDeskEvent } from "../src/action";
 import { parseConfig } from "../src/issuedesk/config";
 import { Desk } from "../src/issuedesk/engine";
 import { assessSensitivity } from "../src/issuedesk/sensitivity";
@@ -510,4 +512,154 @@ test("looking for the ledger branch gives up when the answer stops halfway", { t
   } finally {
     s.stop();
   }
+});
+
+test("failure: losing both the comment response and the read-back does not post twice", async () => {
+  const w = buildWorld(opened("Parser crashes", "The tokenizer crashes on empty files."), CONFIG);
+  let posted = false;
+  w.sim.hook = ({ method, path, body }) => {
+    if (path !== `/issues/${w.issueNumber}/comments`) return null;
+    if (method === "POST" && !posted) {
+      w.sim.addComment(w.issueNumber, (body as { body: string }).body, w.sim.botLogin);
+      posted = true;
+      return new Response("bad gateway", { status: 502 });
+    }
+    return posted && method === "GET" ? new Response("unavailable", { status: 503 }) : null;
+  };
+  const r = await w.desk.handle(w.event);
+  assert.equal(botComments(w).length, 1);
+  assert.equal(r.ledger, "pending");
+  w.sim.hook = null;
+  await w.desk.runSchedule("2026-11-28T13:00:00Z");
+  assert.equal(botComments(w).length, 1);
+  const record = (await w.store.ledger(w.issueNumber)).get(`comment:${w.issueNumber}:triage`);
+  assert.deepEqual(record.data, { comment_id: botComments(w)[0]!.id, state: "posted" });
+  assert.deepEqual(await w.store.loadPending(w.issueNumber), []);
+});
+
+for (const verb of ["approve", "undo"]) {
+  test(`failure: a failed /desk ${verb} with no saved retry fails the job and can be tried again`, async () => {
+    const w = buildWorld(opened("BUY NOW cheap loans!!!", "Click here https://a.example/x https://b.example/y https://c.example/z free money"), CONFIG);
+    const first = await w.desk.handle(w.event);
+    const id = verb === "approve" ? first.proposal_ids[0]! : first.steps.find((s) => s.id === "add_label:spam")!.action_id!;
+    const event = { ...w.event, event_id: "evt-command", name: "issue_comment" as const, action: "created", actor: "maint-alpha-demo", comment: { id: "cmd", body: `/desk ${verb} ${id}` } };
+    w.sim.hook = ({ method }) => method === "PATCH" || method === "DELETE" ? new Response("unavailable", { status: 503 }) : null;
+    const result = await w.desk.handle(event);
+    assert.deepEqual(await w.store.loadPending(w.issueNumber), []);
+    assert.equal(exitCodeFor(result), 1);
+    assert.equal(result.steps[0]!.status, "failed");
+    assert.deepEqual(result.pending, []);
+    assert.equal((await w.store.ledger(w.issueNumber)).get("event:evt-command").data, null);
+
+    w.sim.hook = null;
+    const retry = await w.desk.handle(event);
+    assert.equal(exitCodeFor(retry), 0);
+    assert.equal(retry.steps[0]!.status, "done");
+    if (verb === "approve") assert.equal(w.sim.issues.get(w.issueNumber)!.state, "closed");
+    else assert.ok(!labelsOn(w).includes("spam"));
+  });
+}
+
+test("failure: a dropped assignee on approval leaves the proposal open", async () => {
+  const w = buildWorld(opened("Parser crashes in CLI", "The tokenizer crashes."), CONFIG);
+  const r = await w.desk.handle(w.event);
+  const id = r.steps.find((s) => s.id === "assign:parser-owner-demo")!.proposal_id!;
+  assert.ok(id);
+  w.sim.assignable.delete("parser-owner-demo");
+  const event = { ...w.event, event_id: "evt-approve", name: "issue_comment" as const, action: "created", actor: "maint-alpha-demo", comment: { id: "cmd", body: `/desk approve ${id}` } };
+  const approval = await w.desk.handle(event);
+  assert.deepEqual(w.sim.issues.get(w.issueNumber)!.assignees, []);
+  assert.ok((await w.desk.queue()).some((p) => p.id === id), "the unassigned proposal was marked approved");
+  assert.equal(exitCodeFor(approval), 1);
+  w.sim.assignable.add("parser-owner-demo");
+  assert.equal((await w.desk.handle(event)).steps[0]!.status, "done");
+  assert.deepEqual(w.sim.issues.get(w.issueNumber)!.assignees, ["parser-owner-demo"]);
+  assert.ok(!(await w.desk.queue()).some((p) => p.id === id));
+});
+
+test("failure: a dropped assignee on retry stays pending until the owner is assigned", async () => {
+  const w = worldWithFlaky(opened("Parser crashes", "The tokenizer crashes."), { match: /POST .*\/assignees$/, mode: "refuse", times: 2 });
+  const r = await w.desk.handle(w.event);
+  const id = r.steps.find((s) => s.id === "assign:parser-owner-demo")!.action_id!;
+  assert.ok(r.pending.includes(id));
+  w.sim.assignable.delete("parser-owner-demo");
+  const summary = await w.desk.runSchedule("2026-11-28T13:00:00Z");
+  assert.deepEqual(w.sim.issues.get(w.issueNumber)!.assignees, []);
+  assert.ok(!(await w.desk.explain(id)), "the ledger claims an assignment GitHub dropped");
+  assert.ok((await w.desk.queue()).some((p) => p.id === id));
+  assert.deepEqual(summary, [{ issue: w.issueNumber, step: "write_pending" }]);
+  w.sim.assignable.add("parser-owner-demo");
+  await w.desk.runSchedule("2026-11-28T14:00:00Z");
+  assert.deepEqual(w.sim.issues.get(w.issueNumber)!.assignees, ["parser-owner-demo"]);
+  assert.ok(await w.desk.explain(id));
+  assert.deepEqual(await w.store.loadPending(w.issueNumber), []);
+});
+
+test("sla: the reminder promised to an existing assignee is scheduled once", async () => {
+  const w = buildWorld(opened("CLI flag ignored", "The --config flag is ignored.", { setup: { assignee: "maint-beta-demo" } }), CONFIG);
+  const r = await w.desk.handle(w.event);
+  assert.match(r.comment_body!, /@maint-beta-demo .*I will remind/);
+  assert.equal(writesTo(w.sim, /POST .*\/assignees/).length, 0);
+  await w.desk.handle({ ...w.event, action: "reopened", event_id: "evt-reopened", at: "2026-11-28T18:00:00Z" });
+  assert.deepEqual(await w.desk.runSchedule("2026-11-29T01:00:00Z"), [{ issue: w.issueNumber, step: "reminded" }]);
+  assert.match(botComments(w)[1]!.body, /^@maint-beta-demo: reminder/);
+  assert.equal((await w.store.ledger(w.issueNumber)).allEvents().filter((e) => e.summary.startsWith("schedule a reminder")).length, 1);
+});
+
+test("failure: the reply only claims needs-owner when the fallback label was applied", async () => {
+  const w = buildWorld(opened("Parser crashes", "The tokenizer crashes."), CONFIG);
+  w.sim.assignable.delete("parser-owner-demo");
+  w.sim.hook = ({ method, path, body }) => method === "POST" && path.endsWith("/labels") && (body as { labels: string[] }).labels.includes("needs-owner") ? new Response("unavailable", { status: 503 }) : null;
+  const r = await w.desk.handle(w.event);
+  assert.equal(r.ledger, "pending");
+  assert.ok(!labelsOn(w).includes("needs-owner"));
+  const reply = botComments(w)[0]!.body;
+  assert.doesNotMatch(reply, /I added needs-owner/);
+  assert.match(reply, /please assign someone/);
+  w.sim.hook = null;
+  await w.desk.runSchedule("2026-11-28T13:00:00Z");
+  assert.ok(labelsOn(w).includes("needs-owner"));
+  assert.equal(botComments(w).length, 1);
+});
+
+test("sla: the hourly summary shows a pending reminder or escalation when the comment fails", async () => {
+  const w = buildWorld(opened("Parser crashes", "The tokenizer crashes."), CONFIG);
+  await w.desk.handle(w.event);
+  const at = (h: number) => new Date(Date.parse(w.event.at) + h * 3_600_000).toISOString();
+  for (const [hour, pending, done] of [[13, "reminder_pending", "reminded"], [25, "escalation_pending", "escalated"]] as const) {
+    w.sim.hook = ({ method, path }) => method === "POST" && path.endsWith("/comments") ? new Response("unavailable", { status: 503 }) : null;
+    assert.deepEqual(await w.desk.runSchedule(at(hour)), [{ issue: w.issueNumber, step: pending }]);
+    w.sim.hook = null;
+    assert.deepEqual(await w.desk.runSchedule(at(hour + 1)), [{ issue: w.issueNumber, step: done }]);
+    assert.deepEqual(await w.desk.runSchedule(at(hour + 2)), []);
+  }
+  assert.equal(botComments(w).length, 3);
+});
+
+function queueIn(dir: string) {
+  return spawnSync(process.execPath, [join(root, "dist/cli.js"), "queue", "--ledger-dir", dir, "--config", join(root, "tests/fixed/desk_config.json")], { encoding: "utf8" });
+}
+
+test("queue: pending writes are listed once even before the first action file exists", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "desk-queue-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const w = worldWithFlaky(opened("Parser crashes", "The tokenizer crashes."), { match: /POST .*\/comments$/, mode: "refuse", times: 2 });
+  const r = await w.desk.handle(w.event);
+  const file = join(dir, `issue-${w.issueNumber}`);
+  writeFileSync(file + ".pending.jsonl", await w.store.pendingFiles.get(w.issueNumber)!.readLog());
+  const first = queueIn(dir);
+  assert.equal(first.status, 0);
+  assert.ok(first.stdout.includes(`[pending_write] ${r.pending[0]}:`), first.stdout);
+  writeFileSync(file + ".jsonl", "");
+  assert.equal(queueIn(dir).stdout, first.stdout);
+});
+
+test("replay: --json still produces one JSON document when the ledger is saved", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "desk-replay-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cli = spawnSync(process.execPath, ["dist/cli.js", "replay", "tests/fixed/cases.json", "--case", "E05", "--config", "tests/fixed/desk_config.json", "--open", "tests/fixed/open_issues.json", "--save-ledger", dir, "--json"], { cwd: root, encoding: "utf8" });
+  assert.equal(cli.status, 0);
+  const { result } = JSON.parse(cli.stdout);
+  assert.equal(result.d.D2_duplicate, 104);
+  assert.ok(readFileSync(join(dir, `issue-${result.issue_number}.jsonl`), "utf8").includes(result.action_ids[0]));
 });

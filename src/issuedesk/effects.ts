@@ -106,10 +106,15 @@ export async function runEffect(port: GithubPort, e: Effect): Promise<EffectOutc
     } catch (err) {
       if (err instanceof GithubHttpError) return { status: "pending", reason: msg(err), transient: false };
       try {
-        const post = await verifyEffect(port, e); // the request may have gone through before the answer was lost
+        const post = await verifyEffect(port, e).catch((readError) => {
+          // A brief outage may have ended. Retry the read before considering a second comment.
+          if (e.op === "comment" && attempt === 1) return verifyEffect(port, e);
+          throw readError;
+        });
         if (post.present) return { status: "done", detail: post.detail };
       } catch {
-        // cannot read either: fall through to the retry or give up
+        // A second POST could duplicate the comment. Leave it for a run that can check the marker.
+        if (e.op === "comment") return { status: "pending", reason: msg(err), transient: true };
       }
       if (attempt === 2) return { status: "pending", reason: msg(err), transient: true };
     }
