@@ -75,6 +75,7 @@ Until the record is written, the action ids printed on the issue may be unknown 
 | Some writes wait in the pending list on the branch (`pending`) | success, a `::warning` line | the work on the issue is done and the next event or hourly run finishes the record |
 | The branch took nothing, the unwritten records are in a note on the issue (`delayed`) | success, a `::warning` line, the job summary says "Ledger: delayed" | the work is done, the loss is said out loud on the issue, and the hourly run will write it |
 | No durable place for the record (`lost`): a sensitive issue, a note that could not be posted, a record of another issue | **failure**, a `::error` line | someone must look; this is the only case where the job is red because of the ledger |
+| A `/desk approve` or `/desk undo` that GitHub did not confirm. No retry is saved for these | **failure**, a `::error` line | check the issue, then run the command again |
 | Any other unexpected error (no token, GitHub unreachable before anything was done, a bug) | **failure** | the run did not do its job |
 
 A scheduled run reports what it folded in. If it cannot read GitHub or the branch it changes nothing and tries again the next hour.

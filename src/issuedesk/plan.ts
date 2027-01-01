@@ -40,6 +40,7 @@ export interface PlanInput {
   d4: Decision4;
   ids: { d1: string; d2: string; d3: string; d4: string };
   at: string;
+  schedule_existing_owner: boolean;
   injection: { count: number; kinds: string[] };
 }
 
@@ -187,6 +188,7 @@ export function planTriage(p: PlanInput): Plan {
       steps.push(nudge(owner, [ids.d3]));
     } else {
       owner = issue.assignees[0]!;
+      if (p.schedule_existing_owner) steps.push(nudge(owner, [ids.d3]));
     }
   } else {
     noOwner = true;

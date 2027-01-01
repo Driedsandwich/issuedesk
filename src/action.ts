@@ -26,13 +26,13 @@ export function toDeskEvent(name: string, p: Payload, now: string): DeskEvent | 
 }
 
 /**
- * How a run ends. The job fails (1) only when something is lost: the desk's own record could not be put anywhere durable,
+ * The job fails (1) if a command failed without a saved retry, the desk's record could not be put anywhere durable,
  * or an unexpected error stopped the run. A record that is pending on the ledger branch, or delayed in a note on the issue
  * for the next hourly run, is a success with a warning: the work on the issue is done and nothing will be forgotten.
  * The rule is written down in docs/ACCOUNTABILITY.md ("When a run succeeds and when it fails").
  */
-export function exitCodeFor(r: Pick<DeskResult, "ledger">): 0 | 1 {
-  return r.ledger === "lost" ? 1 : 0;
+export function exitCodeFor(r: Pick<DeskResult, "ledger"> & Partial<Pick<DeskResult, "steps">>): 0 | 1 {
+  return r.ledger === "lost" || r.steps?.some((s) => s.status === "failed") ? 1 : 0;
 }
 
 function summary(r: DeskResult): string {
@@ -55,6 +55,7 @@ async function main(): Promise<void> {
   let text: string;
   if (name === "schedule" || name === "workflow_dispatch") {
     const did = await desk.runSchedule(now);
+    for (const d of did) if (d.step.endsWith("_pending")) console.log(`::warning title=Issue Desk::#${d.issue}: ${d.step}. The next hourly run will check again.`);
     text = `### Issue Desk: scheduled run\n\n${did.length === 0 ? "Nothing was due." : did.map((d) => `- #${d.issue}: ${d.step}`).join("\n")}\n`;
   } else {
     if (!path) throw new Error("GITHUB_EVENT_PATH is not set");
@@ -65,6 +66,7 @@ async function main(): Promise<void> {
     }
     const result = await desk.handle(ev);
     text = summary(result);
+    if (result.steps.some((s) => s.status === "failed")) console.log(`::error title=Issue Desk::#${result.issue_number}: a command could not be confirmed. Check the issue before retrying it manually.`);
     if (result.ledger === "delayed" || result.ledger === "pending") console.log(`::warning title=Issue Desk::#${result.issue_number}: the record is ${result.ledger}; it will be written later`);
     if (result.ledger === "lost") console.log(`::error title=Issue Desk::#${result.issue_number}: the record of this event could not be stored anywhere`);
     process.exitCode = exitCodeFor(result);
